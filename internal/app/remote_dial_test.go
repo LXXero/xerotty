@@ -101,6 +101,9 @@ func TestRemoteDialConnectsOffTheRenderThread(t *testing.T) {
 	if w.connectingHost || w.connectPending || w.connectError != "" {
 		t.Fatalf("dialog not closed after connect: open=%v pending=%v err=%q", w.connectingHost, w.connectPending, w.connectError)
 	}
+	if w.connectBuffer != "" || w.connectArgsBuffer != "" {
+		t.Fatalf("dialog fields kept after a successful connect: dest=%q args=%q", w.connectBuffer, w.connectArgsBuffer)
+	}
 	// The handshake really finished: the hub can create a tab.
 	src, err := got.hub.NewTabIn(0, 80, 24, "", nil)
 	if err != nil {
@@ -122,6 +125,9 @@ func TestRemoteDialConnectsOffTheRenderThread(t *testing.T) {
 	}
 	if w.connectingHost {
 		t.Fatal("connect dialog left open after connecting to an attached host")
+	}
+	if w.connectBuffer != "" {
+		t.Fatalf("dialog kept %q after connecting to an attached host", w.connectBuffer)
 	}
 }
 

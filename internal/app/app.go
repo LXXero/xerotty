@@ -6660,8 +6660,9 @@ func (w *Window) renderRenameDialog() {
 }
 
 // openConnectDialog shows the ad-hoc "Connect to host…" prompt. The
-// buffers persist between opens so a typo'd dest is still there to
-// fix; only the stale error is cleared.
+// buffers persist after a failed or cancelled connect so a typo'd
+// dest is still there to fix (a successful one clears them, see
+// clearConnectInput); only the stale error is cleared here.
 func (w *Window) openConnectDialog() {
 	w.connectingHost = true
 	w.connectFocus = true

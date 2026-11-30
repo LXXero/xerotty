@@ -282,6 +282,7 @@ func (w *Window) withRemoteHub(hostName string, use func(*remoteHubEntry) error)
 		if w.connectingHost && !w.connectPending && strings.TrimSpace(w.connectBuffer) == hostName {
 			w.connectingHost = false
 			w.connectError = ""
+			w.clearConnectInput()
 		}
 		return
 	}
@@ -318,7 +319,17 @@ func (w *Window) connectDone(host string) {
 		w.connectingHost = false
 		w.connectPending = false
 		w.connectError = ""
+		w.clearConnectInput()
 	}
+}
+
+// clearConnectInput empties the dialog's fields once its host is
+// connected, so the next "Connect to host…" starts blank. They are
+// kept after a failure or a cancel, where the text is still wanted
+// for a correction.
+func (w *Window) clearConnectInput() {
+	w.connectBuffer = ""
+	w.connectArgsBuffer = ""
 }
 
 // connectFailed reports a failed dial to host. A cancelled dial just
