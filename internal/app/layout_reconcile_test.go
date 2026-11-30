@@ -506,3 +506,87 @@ func TestRemoteCloseDoesNotDrainOtherGUIsWindow(t *testing.T) {
 		t.Fatalf("daemon windows after remote close = %+v, want window %d still holding tab %d", w, win2, sa[1].TabID())
 	}
 }
+
+// A moves a tab into a daemon window B has no window for. B keeps
+// showing the tab where it was, but the tab is now A's to place: B's
+// next local change must not push it back or close A's window, and A's
+// later moves of other tabs must leave B's record of it alone.
+func TestOtherGUIsMoveSurvivesLocalChange(t *testing.T) {
+	sockPath := filepath.Join(testutil.SockDir(t), "xerottyd.sock")
+	cfg := config.Default()
+	d := daemon.New(&cfg, sockPath)
+	doneRun := make(chan error, 1)
+	go func() { doneRun <- d.Run() }()
+	defer func() { _ = d.Stop(); <-doneRun }()
+	time.Sleep(50 * time.Millisecond)
+
+	ga := newSimGUI(t, sockPath, "gui-a")
+	gb := newSimGUI(t, sockPath, "gui-b")
+	var sa, sb []*daemonsource.Source
+	for i := 0; i < 3; i++ {
+		src, err := ga.hub.NewTab(80, 24, "")
+		if err != nil {
+			t.Fatalf("new tab: %v", err)
+		}
+		sa = append(sa, src)
+		sb = append(sb, gb.hub.Adopt(src.TabID(), 80, 24))
+	}
+	win1 := attachSnapshot(t, sockPath).Windows[0].ID
+	wa1 := ga.window(win1, sa...)
+	wb1 := gb.window(win1, sb...)
+	settle := func(rounds int) (total int) {
+		for i := 0; i < rounds; i++ {
+			sleepSettle()
+			total += ga.pass(t, sockPath) + gb.pass(t, sockPath)
+		}
+		return total
+	}
+	settle(2)
+
+	// A tears tab 1 off into a new window, as a drag does.
+	moved := sa[1]
+	wa1.tabs.RemoveTab(1)
+	wa2 := ga.window(0, moved)
+	w2id := wa2.windowIDForHub(ga.hub)
+	_ = ga.cli.SendWindowMoveTab(moved.TabID(), w2id, -1)
+	settle(3)
+
+	// B changes its own layout: a reorder of the two tabs it shares
+	// with A's first window.
+	wb1.tabs.MoveTab(0, 2)
+	settle(3)
+	rec, _ := restoredLayout(t, sockPath)
+	if len(rec) != 2 || len(rec[1]) != 1 || rec[1][0] != moved.TabID() {
+		t.Fatalf("B's local change undid A's tear-off: daemon record = %v", rec)
+	}
+	if got := ga.order(wa2); len(got) != 1 || got[0] != moved.TabID() {
+		t.Fatalf("A's torn-off window = %v, want only %d", got, moved.TabID())
+	}
+	if n := settle(4); n != 0 {
+		t.Fatalf("GUIs still sending %d corrections", n)
+	}
+
+	// B then drags that tab itself: now the move is B's and is pushed.
+	for i, tb := range wb1.tabs.Tabs {
+		if tb.Terminal.(*daemonsource.Source).TabID() == moved.TabID() {
+			wb1.tabs.RemoveTab(i)
+			wb2 := gb.window(0, tb.Terminal.(*daemonsource.Source))
+			wb2.persistDaemonTabMove(tb.Terminal)
+			break
+		}
+	}
+	settle(3)
+	rec, _ = restoredLayout(t, sockPath)
+	found := false
+	for _, w := range rec {
+		if len(w) == 1 && w[0] == moved.TabID() {
+			found = true
+		}
+	}
+	if !found || len(rec) < 2 {
+		t.Fatalf("B's own drag was not recorded: daemon record = %v", rec)
+	}
+	if n := settle(4); n != 0 {
+		t.Fatalf("GUIs still sending %d corrections after B's drag", n)
+	}
+}

@@ -245,8 +245,10 @@ type App struct {
 	layoutDirty bool // the GUI layout changed locally since the last reconcile
 	// parkedTabs maps a daemon tab this GUI shows in a window that does
 	// not represent its daemon window (it had no window of its own for
-	// it) to that daemon window. A layout push leaves these where the
-	// daemon has them; they are another GUI's tabs to move.
+	// it when the tab appeared, or another client moved the tab to a
+	// daemon window it has no window for) to that daemon window. A
+	// layout push leaves these where the daemon has them; they are
+	// another GUI's tabs to move until the user moves one here.
 	parkedTabs    map[*daemonsource.Source]uint32
 	layoutDue     time.Time
 	layoutLast    time.Time
@@ -961,6 +963,7 @@ func (w *Window) sendDaemonMoveTab(tab *tabs.Tab, _ /*ignored*/ uint32, idx int3
 	if hub == nil {
 		return
 	}
+	delete(w.app.parkedTabs, ds) // moved here by the user: this GUI's to place
 	id := w.windowIDForHub(hub)
 	if id == 0 {
 		return
@@ -2012,8 +2015,10 @@ func (a *App) relocateDaemonTab(hub *daemonsource.Hub, tabID, daemonWinID uint32
 	if srcWin == nil {
 		return
 	}
+	src, _ := srcWin.tabs.Tabs[srcIdx].Terminal.(*daemonsource.Source)
 	if srcWin.daemonWindowForHub(hub) == daemonWinID {
-		return // already in the right GUI window
+		delete(a.parkedTabs, src) // already in the right GUI window
+		return
 	}
 	// Destination GUI window must already map to this daemon window;
 	// if the GUI doesn't represent it, leave the tab put.
@@ -2025,8 +2030,18 @@ func (a *App) relocateDaemonTab(hub *daemonsource.Hub, tabID, daemonWinID uint32
 		}
 	}
 	if dstWin == nil {
+		// Another client put the tab in a daemon window this GUI has
+		// no window for. It stays where it is shown, but its place in
+		// the daemon's record is now that client's: mark it parked so
+		// a later layout push from this GUI does not move it back or
+		// close the other client's window.
+		if a.parkedTabs == nil {
+			a.parkedTabs = make(map[*daemonsource.Source]uint32)
+		}
+		a.parkedTabs[src] = daemonWinID
 		return
 	}
+	delete(a.parkedTabs, src)
 	moved := srcWin.tabs.Tabs[srcIdx]
 	host, title := moved.Host, moved.Title()
 	dstPrevActive := -1
@@ -3592,7 +3607,8 @@ func (w *Window) persistDaemonTabMove(src terminal.Source) {
 	if hub == nil {
 		return
 	}
-	id := w.windowIDForHub(hub) // mints via CreateWindow when needed
+	delete(w.app.parkedTabs, ds) // moved here by the user: this GUI's to place
+	id := w.windowIDForHub(hub)  // mints via CreateWindow when needed
 	if id == 0 {
 		w.pendingDaemonMove = src // daemon didn't answer; retry per frame
 		return
