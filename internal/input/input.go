@@ -2,6 +2,7 @@
 package input
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 
@@ -37,6 +38,57 @@ type KeyOptions struct {
 	//   "csi"  — always \x1b[H/\x1b[F.
 	//   "vt"   — \x1b[1~/\x1b[4~ (VT220 / linux console form).
 	HomeEnd string
+}
+
+// xtermModifier is the modifier parameter xterm puts in PC-style
+// function-key sequences: 1 + Shift + 2*Alt + 4*Ctrl, so Ctrl+End is
+// CSI 1;5F. 1 means no modifier, where the plain sequence is sent.
+// Apps bind these (Claude Code's Ctrl+End jumps to the bottom), so
+// dropping the modifier turns the chord into the bare key.
+func xtermModifier(ctrl, shift, alt bool) int {
+	m := 1
+	if shift {
+		m++
+	}
+	if alt {
+		m += 2
+	}
+	if ctrl {
+		m += 4
+	}
+	return m
+}
+
+// letterKey is a key whose modified form is CSI 1;<mod><letter>:
+// arrows, Home, End, F1-F4.
+func letterKey(letter byte, plain []byte, mod int) []byte {
+	if mod == 1 {
+		return plain
+	}
+	return fmt.Appendf(nil, "\x1b[1;%d%c", mod, letter)
+}
+
+// tildeKey is a key whose modified form is CSI <n>;<mod>~: Insert,
+// Delete, PageUp, PageDown, F5-F12.
+func tildeKey(n int, plain []byte, mod int) []byte {
+	if mod == 1 {
+		return plain
+	}
+	return fmt.Appendf(nil, "\x1b[%d;%d~", n, mod)
+}
+
+// homeEndKey is Home (which="H") or End (which="F") with modifiers.
+func homeEndKey(which string, mode string, app, ctrl, shift, alt bool) []byte {
+	return letterKey(which[0], homeEndSeq(which, mode, app), xtermModifier(ctrl, shift, alt))
+}
+
+// pageKey is PageUp (n=5) or PageDown (n=6). Shift alone scrolls
+// xerotty's scrollback instead of reaching the app.
+func pageKey(n int, action string, ctrl, shift, alt bool) KeyEvent {
+	if shift && !ctrl && !alt {
+		return KeyEvent{Action: action}
+	}
+	return KeyEvent{Bytes: tildeKey(n, fmt.Appendf(nil, "\x1b[%d~", n), xtermModifier(ctrl, shift, alt))}
 }
 
 // homeEndSeq returns the byte sequence for Home (which="H") or End
@@ -215,41 +267,35 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 		{imgui.KeyEscape, false, func(_, _, _, _ bool) KeyEvent {
 			return KeyEvent{Bytes: []byte{0x1b}}
 		}},
-		{imgui.KeyDelete, true, func(_, _, _, _ bool) KeyEvent {
-			return KeyEvent{Bytes: delBytes}
+		{imgui.KeyDelete, true, func(ctrl, shift, alt, _ bool) KeyEvent {
+			return KeyEvent{Bytes: tildeKey(3, delBytes, xtermModifier(ctrl, shift, alt))}
 		}},
-		{imgui.KeyInsert, true, func(_, _, _, _ bool) KeyEvent {
-			return KeyEvent{Bytes: []byte("\x1b[2~")}
+		{imgui.KeyInsert, true, func(ctrl, shift, alt, _ bool) KeyEvent {
+			return KeyEvent{Bytes: tildeKey(2, []byte("\x1b[2~"), xtermModifier(ctrl, shift, alt))}
 		}},
-		{imgui.KeyUpArrow, true, func(ctrl, shift, _, app bool) KeyEvent {
-			return arrowKey('A', ctrl, shift, app)
+		{imgui.KeyUpArrow, true, func(ctrl, shift, alt, app bool) KeyEvent {
+			return arrowKey('A', ctrl, shift, alt, app)
 		}},
-		{imgui.KeyDownArrow, true, func(ctrl, shift, _, app bool) KeyEvent {
-			return arrowKey('B', ctrl, shift, app)
+		{imgui.KeyDownArrow, true, func(ctrl, shift, alt, app bool) KeyEvent {
+			return arrowKey('B', ctrl, shift, alt, app)
 		}},
-		{imgui.KeyRightArrow, true, func(ctrl, shift, _, app bool) KeyEvent {
-			return arrowKey('C', ctrl, shift, app)
+		{imgui.KeyRightArrow, true, func(ctrl, shift, alt, app bool) KeyEvent {
+			return arrowKey('C', ctrl, shift, alt, app)
 		}},
-		{imgui.KeyLeftArrow, true, func(ctrl, shift, _, app bool) KeyEvent {
-			return arrowKey('D', ctrl, shift, app)
+		{imgui.KeyLeftArrow, true, func(ctrl, shift, alt, app bool) KeyEvent {
+			return arrowKey('D', ctrl, shift, alt, app)
 		}},
-		{imgui.KeyHome, true, func(_, _, _, app bool) KeyEvent {
-			return KeyEvent{Bytes: homeEndSeq("H", opts.HomeEnd, app)}
+		{imgui.KeyHome, true, func(ctrl, shift, alt, app bool) KeyEvent {
+			return KeyEvent{Bytes: homeEndKey("H", opts.HomeEnd, app, ctrl, shift, alt)}
 		}},
-		{imgui.KeyEnd, true, func(_, _, _, app bool) KeyEvent {
-			return KeyEvent{Bytes: homeEndSeq("F", opts.HomeEnd, app)}
+		{imgui.KeyEnd, true, func(ctrl, shift, alt, app bool) KeyEvent {
+			return KeyEvent{Bytes: homeEndKey("F", opts.HomeEnd, app, ctrl, shift, alt)}
 		}},
-		{imgui.KeyPageUp, true, func(_, shift, _, _ bool) KeyEvent {
-			if shift {
-				return KeyEvent{Action: "scroll_page_up"}
-			}
-			return KeyEvent{Bytes: []byte("\x1b[5~")}
+		{imgui.KeyPageUp, true, func(ctrl, shift, alt, _ bool) KeyEvent {
+			return pageKey(5, "scroll_page_up", ctrl, shift, alt)
 		}},
-		{imgui.KeyPageDown, true, func(_, shift, _, _ bool) KeyEvent {
-			if shift {
-				return KeyEvent{Action: "scroll_page_down"}
-			}
-			return KeyEvent{Bytes: []byte("\x1b[6~")}
+		{imgui.KeyPageDown, true, func(ctrl, shift, alt, _ bool) KeyEvent {
+			return pageKey(6, "scroll_page_down", ctrl, shift, alt)
 		}},
 	}
 
@@ -267,48 +313,44 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 	// regardless of NumLock state, same as Enter).
 	if !sdlhack.NumLockOn() {
 		specials = append(specials,
-			specialKey{imgui.KeyKeypad8, true, func(c, s, _, app bool) KeyEvent { return arrowKey('A', c, s, app) }},
-			specialKey{imgui.KeyKeypad2, true, func(c, s, _, app bool) KeyEvent { return arrowKey('B', c, s, app) }},
-			specialKey{imgui.KeyKeypad6, true, func(c, s, _, app bool) KeyEvent { return arrowKey('C', c, s, app) }},
-			specialKey{imgui.KeyKeypad4, true, func(c, s, _, app bool) KeyEvent { return arrowKey('D', c, s, app) }},
-			specialKey{imgui.KeyKeypad7, true, func(_, _, _, app bool) KeyEvent {
-				return KeyEvent{Bytes: homeEndSeq("H", opts.HomeEnd, app)}
+			specialKey{imgui.KeyKeypad8, true, func(c, s, a, app bool) KeyEvent { return arrowKey('A', c, s, a, app) }},
+			specialKey{imgui.KeyKeypad2, true, func(c, s, a, app bool) KeyEvent { return arrowKey('B', c, s, a, app) }},
+			specialKey{imgui.KeyKeypad6, true, func(c, s, a, app bool) KeyEvent { return arrowKey('C', c, s, a, app) }},
+			specialKey{imgui.KeyKeypad4, true, func(c, s, a, app bool) KeyEvent { return arrowKey('D', c, s, a, app) }},
+			specialKey{imgui.KeyKeypad7, true, func(c, s, a, app bool) KeyEvent {
+				return KeyEvent{Bytes: homeEndKey("H", opts.HomeEnd, app, c, s, a)}
 			}},
-			specialKey{imgui.KeyKeypad1, true, func(_, _, _, app bool) KeyEvent {
-				return KeyEvent{Bytes: homeEndSeq("F", opts.HomeEnd, app)}
+			specialKey{imgui.KeyKeypad1, true, func(c, s, a, app bool) KeyEvent {
+				return KeyEvent{Bytes: homeEndKey("F", opts.HomeEnd, app, c, s, a)}
 			}},
-			specialKey{imgui.KeyKeypad9, true, func(_, shift, _, _ bool) KeyEvent {
-				if shift {
-					return KeyEvent{Action: "scroll_page_up"}
-				}
-				return KeyEvent{Bytes: []byte("\x1b[5~")}
+			specialKey{imgui.KeyKeypad9, true, func(c, s, a, _ bool) KeyEvent {
+				return pageKey(5, "scroll_page_up", c, s, a)
 			}},
-			specialKey{imgui.KeyKeypad3, true, func(_, shift, _, _ bool) KeyEvent {
-				if shift {
-					return KeyEvent{Action: "scroll_page_down"}
-				}
-				return KeyEvent{Bytes: []byte("\x1b[6~")}
+			specialKey{imgui.KeyKeypad3, true, func(c, s, a, _ bool) KeyEvent {
+				return pageKey(6, "scroll_page_down", c, s, a)
 			}},
-			specialKey{imgui.KeyKeypad0, true, func(_, _, _, _ bool) KeyEvent {
-				return KeyEvent{Bytes: []byte("\x1b[2~")}
+			specialKey{imgui.KeyKeypad0, true, func(c, s, a, _ bool) KeyEvent {
+				return KeyEvent{Bytes: tildeKey(2, []byte("\x1b[2~"), xtermModifier(c, s, a))}
 			}},
-			specialKey{imgui.KeyKeypadDecimal, true, func(_, _, _, _ bool) KeyEvent {
-				return KeyEvent{Bytes: []byte("\x1b[3~")}
+			specialKey{imgui.KeyKeypadDecimal, true, func(c, s, a, _ bool) KeyEvent {
+				return KeyEvent{Bytes: tildeKey(3, []byte("\x1b[3~"), xtermModifier(c, s, a))}
 			}},
 		)
 	}
 
-	// Function keys
+	// Function keys. F1-F4 are SS3 letters unmodified and CSI 1;<mod>
+	// letters modified; F5-F12 are tilde keys.
 	fkeys := []struct {
-		key imgui.Key
-		seq string
+		key    imgui.Key
+		letter byte
+		n      int
 	}{
-		{imgui.KeyF1, "\x1bOP"}, {imgui.KeyF2, "\x1bOQ"},
-		{imgui.KeyF3, "\x1bOR"}, {imgui.KeyF4, "\x1bOS"},
-		{imgui.KeyF5, "\x1b[15~"}, {imgui.KeyF6, "\x1b[17~"},
-		{imgui.KeyF7, "\x1b[18~"}, {imgui.KeyF8, "\x1b[19~"},
-		{imgui.KeyF9, "\x1b[20~"}, {imgui.KeyF10, "\x1b[21~"},
-		{imgui.KeyF11, "\x1b[23~"}, {imgui.KeyF12, "\x1b[24~"},
+		{imgui.KeyF1, 'P', 0}, {imgui.KeyF2, 'Q', 0},
+		{imgui.KeyF3, 'R', 0}, {imgui.KeyF4, 'S', 0},
+		{imgui.KeyF5, 0, 15}, {imgui.KeyF6, 0, 17},
+		{imgui.KeyF7, 0, 18}, {imgui.KeyF8, 0, 19},
+		{imgui.KeyF9, 0, 20}, {imgui.KeyF10, 0, 21},
+		{imgui.KeyF11, 0, 23}, {imgui.KeyF12, 0, 24},
 	}
 
 	for _, sk := range specials {
@@ -320,7 +362,7 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 
 	for _, fk := range fkeys {
 		if imgui.IsKeyPressedBool(fk.key) {
-			events = append(events, KeyEvent{Bytes: []byte(fk.seq)})
+			events = append(events, KeyEvent{Bytes: functionKey(fk.letter, fk.n, xtermModifier(ctrlPhysical, shift, alt))})
 		}
 	}
 
@@ -533,15 +575,18 @@ func PressedChord() (string, bool) {
 	return "", false
 }
 
-func arrowKey(dir byte, ctrl, shift, appMode bool) KeyEvent {
-	if ctrl {
-		return KeyEvent{Bytes: []byte{0x1b, '[', '1', ';', '5', dir}}
-	}
-	if shift {
-		return KeyEvent{Bytes: []byte{0x1b, '[', '1', ';', '2', dir}}
-	}
+func arrowKey(dir byte, ctrl, shift, alt, appMode bool) KeyEvent {
+	plain := []byte{0x1b, '[', dir}
 	if appMode {
-		return KeyEvent{Bytes: []byte{0x1b, 'O', dir}}
+		plain = []byte{0x1b, 'O', dir}
 	}
-	return KeyEvent{Bytes: []byte{0x1b, '[', dir}}
+	return KeyEvent{Bytes: letterKey(dir, plain, xtermModifier(ctrl, shift, alt))}
+}
+
+// functionKey is F1-F4 (letter set) or F5-F12 (n set).
+func functionKey(letter byte, n, mod int) []byte {
+	if letter != 0 {
+		return letterKey(letter, []byte{0x1b, 'O', letter}, mod)
+	}
+	return tildeKey(n, fmt.Appendf(nil, "\x1b[%d~", n), mod)
 }
