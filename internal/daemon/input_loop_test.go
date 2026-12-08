@@ -396,3 +396,23 @@ func TestDisconnectDrainsInputWhilePTYKeepsUp(t *testing.T) {
 		t.Fatalf("queued input bytes after drain = %d, want 0", n)
 	}
 }
+
+// TestMouseInputDroppedUnderBacklog: while a stalled app's input is
+// queued, mouse reports are dropped instead of filling the queue and
+// closing the connection; keystrokes still queue and arrive in order.
+func TestMouseInputDroppedUnderBacklog(t *testing.T) {
+	first := bytes.Repeat([]byte("x"), 4<<20)
+	b := startBlockedInputConn(t, first)
+	writeInputFrame(t, b.peer, b.tab.ID, []byte("<k1>"))
+	for i := 0; i < 2*inputQueueCap; i++ {
+		writeInputFrame(t, b.peer, b.tab.ID, []byte("\x1b[<35;1;1M"))
+	}
+	writeInputFrame(t, b.peer, b.tab.ID, []byte("<k2>"))
+	select {
+	case <-b.readDone:
+		t.Fatal("mouse reports under backlog closed the connection")
+	case <-time.After(300 * time.Millisecond):
+	}
+	b.resume(t)
+	waitForPTYOutput(t, b.output, append(append([]byte(nil), first...), "<k1><k2>"...))
+}

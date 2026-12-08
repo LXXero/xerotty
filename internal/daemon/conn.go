@@ -1221,8 +1221,17 @@ func (c *clientConn) enqueueInput(id uint32, b []byte, paste bool) error {
 	if t == nil {
 		return nil
 	}
-	if len(b) > 0 && (paste || !looksLikeMouseInput(b)) {
+	mouse := !paste && looksLikeMouseInput(b)
+	if len(b) > 0 && !mouse {
 		c.noteSizeActivity(id)
+	}
+	// A mouse report is dropped, not queued, while earlier input is
+	// still waiting: a healthy app drains the queue at once, so only an
+	// app that stopped reading backs it up, and pointer motion alone
+	// must not fill the queue and close the whole connection (or crowd
+	// out keystrokes).
+	if mouse && len(c.inputCh) > 0 {
+		return nil
 	}
 	return c.enqueueInputForTab(t, b, paste)
 }

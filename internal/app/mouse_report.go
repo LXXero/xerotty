@@ -31,7 +31,21 @@ type mouseReportState struct {
 	col, row int     // cell of the last reported event
 	wheelAcc float32 // fractional wheel motion not yet reported
 	out      *mouseQueue
+	// For an in-process tab: motion and wheel reports sent since its
+	// screen last changed (see sendMouse).
+	quietSrc   terminal.Source
+	quietGen   uint64
+	quietCount int
 }
+
+// quietLimit is how many motion and wheel reports an in-process tab
+// gets while its screen does not change. Its PTY write runs on this
+// process, and keystrokes block once the app's input buffer is full,
+// so an app that stopped reading must not have that buffer filled by
+// pointer motion alone. An app that reacts to the mouse redraws and
+// resets the count; one that ignores hover loses nothing. Daemon tabs
+// are protected by the daemon, which drops mouse input under backlog.
+const quietLimit = 64
 
 type mouseWrite struct {
 	src terminal.Source
@@ -75,7 +89,7 @@ func (q *mouseQueue) run() {
 	for range q.wake {
 		for {
 			q.mu.Lock()
-			if q.closed || len(q.items) == 0 {
+			if len(q.items) == 0 {
 				done := q.closed
 				q.mu.Unlock()
 				if done {
@@ -87,16 +101,21 @@ func (q *mouseQueue) run() {
 			q.items = q.items[1:]
 			q.mu.Unlock()
 			_, _ = m.src.Write(m.b)
+			q.mu.Lock()
+			done := q.closed && len(q.items) == 0
+			q.mu.Unlock()
+			if done {
+				return
+			}
 		}
 	}
 }
 
-// close stops the writer once the window is gone; reports still
-// queued are dropped.
+// close stops the writer once the window is gone. Reports already
+// queued (a release among them) are still written first.
 func (q *mouseQueue) close() {
 	q.mu.Lock()
 	q.closed = true
-	q.items = nil
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:
@@ -154,6 +173,15 @@ func (w *Window) sendMouse(src terminal.Source, b []byte, droppable bool) {
 		return
 	}
 	st := &w.mouseRep
+	if _, inProcess := src.(*terminal.Terminal); inProcess && droppable {
+		if gen := src.RenderGeneration(); src != st.quietSrc || gen != st.quietGen {
+			st.quietSrc, st.quietGen, st.quietCount = src, gen, 0
+		}
+		if st.quietCount >= quietLimit {
+			return
+		}
+		st.quietCount++
+	}
 	if st.out == nil {
 		st.out = newMouseQueue()
 	}
@@ -194,7 +222,7 @@ func (w *Window) reportMouse(tab *tabs.Tab, col, row int, inTerminal, sampleOnly
 		// pressed meanwhile goes there too.
 		mm := st.src.MouseMode()
 		for i, b := range reportButtons {
-			if pressed[i] && !st.sent[i] {
+			if pressed[i] && !st.sent[i] && !(i == 0 && ctrl && w.linkUnder(tab, col, row)) {
 				w.sendMouse(st.src, encodeMouse(mm, b.ansi, false, false, col, row, alt, ctrl), false)
 				st.sent[i] = true
 				st.col, st.row = col, row
@@ -298,4 +326,22 @@ func (w *Window) wheelOverTerminal(tab *tabs.Tab, mousePos imgui.Vec2) bool {
 	onSearch := w.getScroll(tab.ID).Searching &&
 		wmX >= float32(w.width)-w.searchOverlayW && wmY <= w.tabBarH+65
 	return imgui.IsWindowHovered() && wmY >= w.tabBarH && wmX < float32(w.width)-barW && !onSearch && !w.sbDragging
+}
+
+// endMouseReporting is called when the window closes: it sends the
+// release of any gesture still in progress (the app that saw the press
+// may live on in another window or GUI) and lets the writer finish
+// what is queued, then stop.
+func (w *Window) endMouseReporting() {
+	st := &w.mouseRep
+	for i, b := range reportButtons {
+		if st.sent[i] {
+			w.sendMouse(st.src, encodeMouse(st.src.MouseMode(), b.ansi, true, false, st.col, st.row, false, false), false)
+			st.sent[i] = false
+		}
+	}
+	if st.out != nil {
+		st.out.close()
+		st.out = nil
+	}
 }

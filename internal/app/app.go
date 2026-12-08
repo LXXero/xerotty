@@ -2173,6 +2173,8 @@ func (a *App) reapClosedWindows() {
 		// A GUI window with no tabs left (last tab closed, or every tab
 		// dragged out) must not leave its daemon window registered.
 		w.closeEmptyDaemonWindows()
+		// Before the tabs detach, so a release still owed reaches them.
+		w.endMouseReporting()
 		// Tear down the Window's terminals and renderer. Use
 		// Detach (not Close) so daemon-backed tabs survive — the
 		// user closing a GUI window means "stop showing me", not
@@ -2188,10 +2190,6 @@ func (a *App) reapClosedWindows() {
 			w.renderer.Glyphs.Close()
 			w.renderer.Glyphs = nil
 			w.renderer.InvalidateCellCache()
-		}
-		if w.mouseRep.out != nil {
-			w.mouseRep.out.close() // ends the window's mouse writer
-			w.mouseRep.out = nil
 		}
 	}
 	a.windows = survivors
