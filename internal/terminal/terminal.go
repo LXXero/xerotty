@@ -391,6 +391,7 @@ func (t *Terminal) installCallbacks() {
 			case ansi.ModeMouseX10, ansi.ModeMouseNormal, ansi.ModeMouseButtonEvent, ansi.ModeMouseAnyEvent:
 				// As in xterm, the mode set last is the one in force.
 				t.mouseTracking.Store(int32(mode.Mode()))
+				t.noteMouseTracking(mode)
 			}
 		},
 		DisableMode: func(mode ansi.Mode) {
@@ -407,6 +408,7 @@ func (t *Terminal) installCallbacks() {
 				// Resetting any tracking mode turns tracking off, as
 				// in xterm.
 				t.mouseTracking.Store(0)
+				t.noteMouseTracking(nil)
 			}
 		},
 	})
@@ -434,6 +436,26 @@ func (t *Terminal) noteMode(mode ansi.Mode, set bool) {
 		t.modes = make(map[ansi.Mode]bool)
 	}
 	t.modes[mode] = set
+	t.modeMu.Unlock()
+}
+
+// trackingModes are the mouse tracking modes, of which only the one
+// set last is in force.
+var trackingModes = []ansi.Mode{ansi.ModeMouseX10, ansi.ModeMouseNormal, ansi.ModeMouseButtonEvent, ansi.ModeMouseAnyEvent}
+
+// noteMouseTracking makes the recorded modes describe the tracking in
+// force rather than each mode's last value, so a handoff (which
+// replays modes in numeric order) restores the same tracking: only
+// active stays set, and with active nil all four are reset.
+func (t *Terminal) noteMouseTracking(active ansi.Mode) {
+	t.modeMu.Lock()
+	for _, m := range trackingModes {
+		if active == nil {
+			t.modes[m] = false
+		} else if m != active {
+			delete(t.modes, m)
+		}
+	}
 	t.modeMu.Unlock()
 }
 

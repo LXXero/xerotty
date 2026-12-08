@@ -2189,6 +2189,10 @@ func (a *App) reapClosedWindows() {
 			w.renderer.Glyphs = nil
 			w.renderer.InvalidateCellCache()
 		}
+		if w.mouseRep.out != nil {
+			close(w.mouseRep.out) // ends the window's mouse writer
+			w.mouseRep.out = nil
+		}
 	}
 	a.windows = survivors
 	// If the active Window was reaped, point at any surviving one.

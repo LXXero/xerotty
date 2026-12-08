@@ -176,6 +176,7 @@ func planLayout(gui []guiLayoutWindow, daemon []protocol.WindowInfo, owned map[u
 
 // guiLayoutFor collects the GUI windows that show tabs from hub.
 func (a *App) guiLayoutFor(hub *daemonsource.Hub) (gui []guiLayoutWindow, wins []*Window, owned map[uint32]bool) {
+	a.pruneParkedTabs()
 	owned = make(map[uint32]bool)
 	cli := hub.Client()
 	for _, w := range a.windows {
@@ -221,6 +222,30 @@ func (a *App) guiLayoutFor(hub *daemonsource.Hub) (gui []guiLayoutWindow, wins [
 		wins = append(wins, w)
 	}
 	return gui, wins, owned
+}
+
+// pruneParkedTabs drops parked entries for tabs no window shows any
+// more (closed on this GUI), so the map does not keep their sources.
+func (a *App) pruneParkedTabs() {
+	if len(a.parkedTabs) == 0 {
+		return
+	}
+	shown := make(map[*daemonsource.Source]bool)
+	for _, w := range a.windows {
+		if w.tabs == nil {
+			continue
+		}
+		for _, t := range w.tabs.Tabs {
+			if ds, ok := t.Terminal.(*daemonsource.Source); ok {
+				shown[ds] = true
+			}
+		}
+	}
+	for ds := range a.parkedTabs {
+		if !shown[ds] {
+			delete(a.parkedTabs, ds)
+		}
+	}
 }
 
 // closeVanishedTab removes a tab the daemon no longer has (closed by

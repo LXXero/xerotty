@@ -31,9 +31,10 @@ func TestEncodeMouse(t *testing.T) {
 		{"drag, button-event", btn, ansi.MouseLeft, false, true, 1, 1, false, "\x1b[<32;2;2M"},
 		{"x10 press", x10, ansi.MouseLeft, false, false, 0, 0, false, "\x1b[M !!"},
 		{"x10 release", x10, ansi.MouseLeft, true, false, 0, 0, false, "\x1b[M#!!"},
+		{"x10 wide", x10, ansi.MouseLeft, false, false, 100, 300, false, "\x1b[M \x85\xff"},
 		{"off", terminal.MouseMode{}, ansi.MouseLeft, false, false, 0, 0, false, ""},
 	} {
-		got := encodeMouse(c.mm, c.b, c.release, c.motion, c.col, c.row, false, c.ctrl)
+		got := string(encodeMouse(c.mm, c.b, c.release, c.motion, c.col, c.row, false, c.ctrl))
 		if got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}

@@ -249,7 +249,9 @@ func TestAdoptReplaysModes(t *testing.T) {
 	}
 	// App-style setup: bracketed paste, SGR mouse, hidden cursor, alt
 	// screen; the marker proves the sequences ahead of it were parsed.
-	old.Write([]byte("printf '\\033[?2004h\\033[?1002h\\033[?1006h\\033[?25l\\033[?1049h'; printf 'MODES_%s\\n' SET\r"))
+	// Tracking ends on 1000 after 1003 was set and reset: replayed in
+	// numeric order per mode, that would come back off.
+	old.Write([]byte("printf '\\033[?2004h\\033[?1003h\\033[?1003l\\033[?1000h\\033[?1006h\\033[?25l\\033[?1049h'; printf 'MODES_%s\\n' SET\r"))
 	waitFor(t, old, "MODES_SET")
 	if !old.bracketedPaste.Load() || !old.sgrMouse.Load() || old.cursorVisible.Load() || !old.IsAltScreen() {
 		t.Fatalf("precondition: modes not parsed (paste=%v sgr=%v cursor=%v alt=%v)",
@@ -278,8 +280,8 @@ func TestAdoptReplaysModes(t *testing.T) {
 	if !neu.bracketedPaste.Load() {
 		t.Error("bracketed paste lost across adopt")
 	}
-	if !neu.sgrMouse.Load() {
-		t.Error("SGR mouse reporting lost across adopt")
+	if got, want := neu.MouseMode(), (MouseMode{Tracking: 1000, SGR: true}); got != want {
+		t.Errorf("mouse mode across adopt = %+v, want %+v", got, want)
 	}
 	if neu.cursorVisible.Load() {
 		t.Error("hidden cursor came back visible across adopt")
