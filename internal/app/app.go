@@ -2190,7 +2190,7 @@ func (a *App) reapClosedWindows() {
 			w.renderer.InvalidateCellCache()
 		}
 		if w.mouseRep.out != nil {
-			close(w.mouseRep.out) // ends the window's mouse writer
+			w.mouseRep.out.close() // ends the window's mouse writer
 			w.mouseRep.out = nil
 		}
 	}
@@ -6857,7 +6857,7 @@ func (w *Window) handleMouseSelection() {
 	// still tracks even if the focus probe flickers mid-drag.
 	wrapperHovered := imgui.IsWindowHovered() && w.hasOSFocus()
 	inTerminal := wrapperHovered && wmY >= w.tabBarH && !onScrollbar && !onSearch && !w.sbDragging
-	if !w.sel.dragging && w.reportMouse(tab, col, row, inTerminal) {
+	if w.reportMouse(tab, col, row, inTerminal, w.sel.dragging) {
 		return
 	}
 

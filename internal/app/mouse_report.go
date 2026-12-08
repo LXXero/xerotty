@@ -1,6 +1,8 @@
 package app
 
 import (
+	"sync"
+
 	"github.com/AllenDang/cimgui-go/imgui"
 	"github.com/charmbracelet/x/ansi"
 
@@ -28,7 +30,7 @@ type mouseReportState struct {
 	src      terminal.Source
 	col, row int     // cell of the last reported event
 	wheelAcc float32 // fractional wheel motion not yet reported
-	out      chan mouseWrite
+	out      *mouseQueue
 }
 
 type mouseWrite struct {
@@ -36,9 +38,71 @@ type mouseWrite struct {
 	b   []byte
 }
 
-// mouseQueueLen bounds the reports waiting for a slow app. Past it new
-// reports are dropped rather than stalling the render thread.
+// mouseQueue holds reports for a window's writer goroutine. Presses and
+// releases are always kept, so an app never sees one without the
+// other; motion and wheel reports are dropped once mouseQueueLen are
+// waiting for a slow app, rather than stalling the render thread.
+type mouseQueue struct {
+	mu     sync.Mutex
+	items  []mouseWrite
+	wake   chan struct{}
+	closed bool
+}
+
 const mouseQueueLen = 256
+
+func newMouseQueue() *mouseQueue {
+	q := &mouseQueue{wake: make(chan struct{}, 1)}
+	go q.run()
+	return q
+}
+
+func (q *mouseQueue) push(m mouseWrite, droppable bool) {
+	q.mu.Lock()
+	if q.closed || (droppable && len(q.items) >= mouseQueueLen) {
+		q.mu.Unlock()
+		return
+	}
+	q.items = append(q.items, m)
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (q *mouseQueue) run() {
+	for range q.wake {
+		for {
+			q.mu.Lock()
+			if q.closed || len(q.items) == 0 {
+				done := q.closed
+				q.mu.Unlock()
+				if done {
+					return
+				}
+				break
+			}
+			m := q.items[0]
+			q.items = q.items[1:]
+			q.mu.Unlock()
+			_, _ = m.src.Write(m.b)
+		}
+	}
+}
+
+// close stops the writer once the window is gone; reports still
+// queued are dropped.
+func (q *mouseQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.items = nil
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
 
 var reportButtons = [2]struct {
 	imgui imgui.MouseButton
@@ -82,25 +146,18 @@ func encodeMouse(mm terminal.MouseMode, btn ansi.MouseButton, release, motion bo
 
 // sendMouse queues a report for src without blocking. A writer
 // goroutine per window feeds the queue to the PTY or daemon, so an app
-// that stops reading cannot freeze the GUI while the pointer moves.
-func (w *Window) sendMouse(src terminal.Source, b []byte) {
+// that stops reading cannot stall the render thread on mouse input.
+// droppable marks motion and wheel reports, which may be lost under
+// backlog; presses and releases never are.
+func (w *Window) sendMouse(src terminal.Source, b []byte, droppable bool) {
 	if src == nil || len(b) == 0 {
 		return
 	}
 	st := &w.mouseRep
 	if st.out == nil {
-		st.out = make(chan mouseWrite, mouseQueueLen)
-		out := st.out
-		go func() {
-			for m := range out {
-				_, _ = m.src.Write(m.b)
-			}
-		}()
+		st.out = newMouseQueue()
 	}
-	select {
-	case st.out <- mouseWrite{src, b}:
-	default:
-	}
+	st.out.push(mouseWrite{src, b}, droppable)
 }
 
 // reportMouse sends this frame's button and motion events to the
@@ -109,34 +166,46 @@ func (w *Window) sendMouse(src terminal.Source, b []byte) {
 // col and row are the cell under the pointer, clamped to the grid;
 // inTerminal is whether the pointer is over this window's terminal
 // area with nothing on top.
-func (w *Window) reportMouse(tab *tabs.Tab, col, row int, inTerminal bool) bool {
+func (w *Window) reportMouse(tab *tabs.Tab, col, row int, inTerminal, sampleOnly bool) bool {
 	st := &w.mouseRep
 	alt := imgui.IsKeyDown(imgui.ModAlt)
 	ctrl := imgui.IsKeyDown(imgui.ModCtrl)
 
 	// Button state is sampled every frame, reporting or not, so a
-	// button held while Shift or another tab had the mouse never
-	// turns into a fresh press later.
+	// button held while Shift, a local selection or another tab had
+	// the mouse never turns into a fresh press later.
 	var pressed [2]bool
 	for i, b := range reportButtons {
 		down := imgui.IsMouseDown(b.imgui)
 		pressed[i] = down && !st.down[i]
 		if !down && st.down[i] && st.sent[i] {
-			w.sendMouse(st.src, encodeMouse(st.src.MouseMode(), b.ansi, true, false, col, row, alt, ctrl))
+			w.sendMouse(st.src, encodeMouse(st.src.MouseMode(), b.ansi, true, false, col, row, alt, ctrl), false)
 			st.sent[i] = false
 			st.col, st.row = col, row
 		}
 		st.down[i] = down
 	}
+	if sampleOnly {
+		return false
+	}
 	if st.sent[0] || st.sent[1] {
-		// A gesture is in progress: its drag goes to the app that
-		// saw the press, wherever the pointer is.
+		// A gesture is in progress: it stays with the app that saw
+		// its first press, wherever the pointer is. Another button
+		// pressed meanwhile goes there too.
+		mm := st.src.MouseMode()
+		for i, b := range reportButtons {
+			if pressed[i] && !st.sent[i] {
+				w.sendMouse(st.src, encodeMouse(mm, b.ansi, false, false, col, row, alt, ctrl), false)
+				st.sent[i] = true
+				st.col, st.row = col, row
+			}
+		}
 		held := ansi.MouseLeft
 		if !st.sent[0] {
 			held = ansi.MouseMiddle
 		}
 		if col != st.col || row != st.row {
-			w.sendMouse(st.src, encodeMouse(st.src.MouseMode(), held, false, true, col, row, alt, ctrl))
+			w.sendMouse(st.src, encodeMouse(mm, held, false, true, col, row, alt, ctrl), true)
 			st.col, st.row = col, row
 		}
 		return true
@@ -144,10 +213,7 @@ func (w *Window) reportMouse(tab *tabs.Tab, col, row int, inTerminal bool) bool 
 	st.src = nil
 
 	mm := tab.Terminal.MouseMode()
-	if mm.Tracking == 0 || imgui.IsKeyDown(imgui.ModShift) {
-		return false
-	}
-	if !inTerminal {
+	if mm.Tracking == 0 || imgui.IsKeyDown(imgui.ModShift) || !inTerminal {
 		return false
 	}
 	for i, b := range reportButtons {
@@ -157,13 +223,13 @@ func (w *Window) reportMouse(tab *tabs.Tab, col, row int, inTerminal bool) bool 
 		if i == 0 && ctrl && w.linkUnder(tab, col, row) {
 			continue // Ctrl+click opens the link instead
 		}
-		w.sendMouse(tab.Terminal, encodeMouse(mm, b.ansi, false, false, col, row, alt, ctrl))
+		w.sendMouse(tab.Terminal, encodeMouse(mm, b.ansi, false, false, col, row, alt, ctrl), false)
 		st.sent[i] = true
 		st.src = tab.Terminal
 		st.col, st.row = col, row
 	}
 	if col != st.col || row != st.row {
-		w.sendMouse(tab.Terminal, encodeMouse(mm, ansi.MouseNone, false, true, col, row, alt, ctrl))
+		w.sendMouse(tab.Terminal, encodeMouse(mm, ansi.MouseNone, false, true, col, row, alt, ctrl), true)
 		st.col, st.row = col, row
 	}
 	return true
@@ -184,9 +250,12 @@ func (w *Window) linkUnder(tab *tabs.Tab, col, row int) bool {
 }
 
 // reportWheel sends wheel motion to the active tab's app as button 4/5
-// events when it has mouse tracking on and the pointer is over the
-// terminal area, and reports whether it did. Fractional motion
-// (trackpads) is accumulated so each whole notch is one event.
+// events when it has mouse tracking on, and reports whether it took
+// the wheel. With tracking on the wheel is taken even when the pointer
+// is over a dialog, the scrollbar or the search overlay, and then
+// nothing is sent: the app owns the wheel, so the alternate-scroll
+// arrow keys must not reach it either. Fractional motion (trackpads)
+// is accumulated so each whole notch is one event.
 func (w *Window) reportWheel(tab *tabs.Tab, wheel float32) bool {
 	mm := tab.Terminal.MouseMode()
 	if mm.Tracking == 0 || imgui.IsKeyDown(imgui.ModShift) {
@@ -195,7 +264,7 @@ func (w *Window) reportWheel(tab *tabs.Tab, wheel float32) bool {
 	}
 	mousePos := imgui.MousePos()
 	if !w.wheelOverTerminal(tab, mousePos) {
-		return false
+		return true
 	}
 	st := &w.mouseRep
 	st.wheelAcc += wheel
@@ -213,7 +282,7 @@ func (w *Window) reportWheel(tab *tabs.Tab, wheel float32) bool {
 	alt := imgui.IsKeyDown(imgui.ModAlt)
 	ctrl := imgui.IsKeyDown(imgui.ModCtrl)
 	for i := 0; i < n; i++ {
-		w.sendMouse(tab.Terminal, encodeMouse(mm, btn, false, false, col, row, alt, ctrl))
+		w.sendMouse(tab.Terminal, encodeMouse(mm, btn, false, false, col, row, alt, ctrl), true)
 	}
 	return true
 }
