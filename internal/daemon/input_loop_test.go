@@ -438,3 +438,36 @@ func TestDroppableMouseReport(t *testing.T) {
 		}
 	}
 }
+
+func TestSingleMouseReport(t *testing.T) {
+	for in, want := range map[string]bool{
+		"\x1b[<35;5;5M":             true,
+		"\x1b[<0;5;5m":              true,
+		"\x1b[M !!":                 true,
+		"\x1b[<35;5;5Mabc":          false, // report then keystrokes
+		"\x1b[<35;5;5M\x1b[<0;1;1m": false,
+		"\x1b[M !!x":                false,
+		"\x1b[<35;5M":               false,
+		"\x1b[A":                    false,
+	} {
+		if got := singleMouseReport([]byte(in)); got != want {
+			t.Errorf("%q: got %v, want %v", in, got, want)
+		}
+	}
+}
+
+// TestMouseReportAtFullQueueKeepsConnection: a button report that finds
+// the input queue full is dropped instead of closing the connection.
+func TestMouseReportAtFullQueueKeepsConnection(t *testing.T) {
+	b := startBlockedInputConn(t, bytes.Repeat([]byte("x"), 4<<20))
+	for i := 0; i < inputQueueCap; i++ {
+		writeInputFrame(t, b.peer, b.tab.ID, []byte("q"))
+	}
+	writeInputFrame(t, b.peer, b.tab.ID, []byte("\x1b[<0;1;1m"))
+	select {
+	case <-b.readDone:
+		t.Fatal("a mouse release at a full queue closed the connection")
+	case <-time.After(300 * time.Millisecond):
+	}
+	b.resume(t)
+}

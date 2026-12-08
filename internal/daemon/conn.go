@@ -1225,16 +1225,22 @@ func (c *clientConn) enqueueInput(id uint32, b []byte, paste bool) error {
 	if len(b) > 0 && !mouse {
 		c.noteSizeActivity(id)
 	}
-	// A mouse motion or wheel report is dropped, not queued, while
-	// earlier input is still waiting: a healthy app drains the queue
-	// at once, so only an app that stopped reading backs it up, and
-	// pointer motion alone must not fill the queue and close the whole
-	// connection (or crowd out keystrokes). Presses and releases are
-	// queued like keystrokes, so an app never loses a release.
-	if mouse && len(c.inputCh) > 0 && droppableMouseReport(b) {
+	// Mouse input from an app that stopped reading must not close the
+	// whole connection or crowd out keystrokes. A frame that is exactly
+	// one motion or wheel report is dropped while earlier input is
+	// still waiting (a healthy app drains the queue at once). Presses
+	// and releases queue like keystrokes, so an app that is reading
+	// never loses a release; one that finds the queue full is dropped
+	// rather than disconnecting, since that app has stopped reading.
+	single := mouse && singleMouseReport(b)
+	if single && len(c.inputCh) > 0 && droppableMouseReport(b) {
 		return nil
 	}
-	return c.enqueueInputForTab(t, b, paste)
+	err := c.enqueueInputForTab(t, b, paste)
+	if single && errors.Is(err, errInputQueueFull) {
+		return nil
+	}
+	return err
 }
 
 func (c *clientConn) enqueueInputForTab(t *Tab, b []byte, paste bool) error {
@@ -1302,6 +1308,38 @@ func (c *clientConn) inputCancelled() bool {
 // CLAIM is gated — the bytes are still written to the PTY regardless.
 func looksLikeMouseInput(b []byte) bool {
 	return len(b) >= 3 && b[0] == 0x1b && b[1] == '[' && (b[2] == 'M' || b[2] == '<')
+}
+
+// singleMouseReport reports whether b is exactly one mouse report and
+// nothing else: SGR "CSI < digits ; digits ; digits M|m", or the
+// six-byte X10 "CSI M" form. The CLI client forwards stdin in arbitrary
+// chunks, so a frame can hold a report followed by keystrokes; only a
+// lone report may be dropped.
+func singleMouseReport(b []byte) bool {
+	if len(b) < 3 || b[0] != 0x1b || b[1] != '[' {
+		return false
+	}
+	if b[2] == 'M' {
+		return len(b) == 6
+	}
+	if b[2] != '<' {
+		return false
+	}
+	fields, digits := 0, 0
+	for i := 3; i < len(b); i++ {
+		switch c := b[i]; {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == ';' && digits > 0 && fields < 2:
+			fields++
+			digits = 0
+		case (c == 'M' || c == 'm') && digits > 0 && fields == 2:
+			return i == len(b)-1
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // droppableMouseReport reports whether a mouse report (one that
