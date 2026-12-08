@@ -156,6 +156,7 @@ type Window struct {
 	connectError      string // last connect failure, shown in the dialog
 	connectPending    bool   // a dial to connectTarget is in flight (remote_dial.go)
 	connectTarget     string // host the dialog is dialing / reporting on
+	mouseRep          mouseReportState
 	sbDragging        bool
 	searchFocusInput  bool
 	// searchJumpOnResult: scroll to the nearest match when the

@@ -167,6 +167,11 @@ type Terminal struct {
 	// reported in SGR format (CSI < ... m) instead of the default format.
 	sgrMouse atomic.Bool
 
+	// mouseTracking is the mouse tracking mode the foreground app
+	// set: 0 (off), 9 (X10), 1000 (normal), 1002 (button event) or
+	// 1003 (any event). Read by the GUI to report mouse events.
+	mouseTracking atomic.Int32
+
 	// bracketedPaste tracks bracketed paste mode (2004). When set, paste
 	// events are wrapped in CSI ? 200 h and CSI ? 201 h.
 	bracketedPaste atomic.Bool
@@ -383,6 +388,9 @@ func (t *Terminal) installCallbacks() {
 				t.sgrMouse.Store(true)
 			case ansi.ModeBracketedPaste:
 				t.bracketedPaste.Store(true)
+			case ansi.ModeMouseX10, ansi.ModeMouseNormal, ansi.ModeMouseButtonEvent, ansi.ModeMouseAnyEvent:
+				// As in xterm, the mode set last is the one in force.
+				t.mouseTracking.Store(int32(mode.Mode()))
 			}
 		},
 		DisableMode: func(mode ansi.Mode) {
@@ -395,6 +403,10 @@ func (t *Terminal) installCallbacks() {
 				t.sgrMouse.Store(false)
 			case ansi.ModeBracketedPaste:
 				t.bracketedPaste.Store(false)
+			case ansi.ModeMouseX10, ansi.ModeMouseNormal, ansi.ModeMouseButtonEvent, ansi.ModeMouseAnyEvent:
+				// Resetting any tracking mode turns tracking off, as
+				// in xterm.
+				t.mouseTracking.Store(0)
 			}
 		},
 	})
@@ -902,6 +914,12 @@ func (t *Terminal) AppCursorMode() bool {
 // DECSET 2004, so pasted text should go inside ESC[200~ ... ESC[201~.
 func (t *Terminal) BracketedPasteMode() bool {
 	return t.bracketedPaste.Load()
+}
+
+// MouseMode reports the mouse tracking mode and encoding the
+// foreground app asked for.
+func (t *Terminal) MouseMode() MouseMode {
+	return MouseMode{Tracking: int(t.mouseTracking.Load()), SGR: t.sgrMouse.Load()}
 }
 
 // IsAltScreen reports whether the foreground app is on the alternate

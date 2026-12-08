@@ -647,6 +647,12 @@ type TabState struct {
 	// markers. Additive: an older daemon omits it, which reads as off,
 	// so send_keys sends today's raw bytes.
 	BracketedPaste bool `msg:"bracketed_paste,omitempty"`
+	// MouseTracking is the mouse tracking mode the foreground app set
+	// (0, 9, 1000, 1002 or 1003) and MouseSGR whether it chose SGR
+	// encoding (1006). The GUI needs them to report mouse events to the
+	// app. Zero when the daemon predates the fields.
+	MouseTracking uint16 `msg:"mouse_tracking,omitempty"`
+	MouseSGR      bool   `msg:"mouse_sgr,omitempty"`
 }
 
 // ClearScrollback asks the daemon to drop the tab's scrollback ring.

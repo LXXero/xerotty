@@ -81,6 +81,12 @@ type Source interface {
 	// alternate-scroll (wheel → arrow keys instead of scrollback).
 	IsAltScreen() bool
 
+	// MouseMode reports the mouse tracking the foreground app turned
+	// on (DECSET 9/1000/1002/1003, and 1006 for SGR encoding). When
+	// tracking is on the GUI reports mouse events to the app instead
+	// of selecting text or scrolling.
+	MouseMode() MouseMode
+
 	// GetCWD returns the foreground process group's working
 	// directory, or "" if it can't be determined. Used so "New Tab"
 	// can inherit the current dir.
@@ -224,3 +230,12 @@ type Source interface {
 // add a method to Source, fix it in terminal.go (PTYSource shim
 // methods at the bottom of that file).
 var _ Source = (*Terminal)(nil)
+
+// MouseMode is the mouse tracking an app enabled. Tracking is 0 (off),
+// 9 (X10: presses only), 1000 (presses and releases), 1002 (also
+// motion while a button is held) or 1003 (all motion). SGR is DECSET
+// 1006; without it events use the X10 byte encoding.
+type MouseMode struct {
+	Tracking int
+	SGR      bool
+}

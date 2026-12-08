@@ -4223,6 +4223,8 @@ func (a *Window) frame() {
 			if tab := a.tabs.Active(); tab != nil {
 				a.tabSwitchReq = tab.ID
 			}
+		} else if tab := a.tabs.Active(); tab != nil && a.reportWheel(tab, wheel) {
+			// The app turned on mouse tracking: the wheel is its.
 		} else if imgui.IsKeyDown(imgui.ModCtrl) {
 			// Ctrl+wheel zoom — per-window, mirrors Cmd+= / Cmd+-.
 			if wheel > 0 {
@@ -6851,6 +6853,9 @@ func (w *Window) handleMouseSelection() {
 	// still tracks even if the focus probe flickers mid-drag.
 	wrapperHovered := imgui.IsWindowHovered() && w.hasOSFocus()
 	inTerminal := wrapperHovered && wmY >= w.tabBarH && !onScrollbar && !onSearch && !w.sbDragging
+	if !w.sel.dragging && w.reportMouse(tab, col, row, inTerminal) {
+		return
+	}
 
 	if imgui.IsMouseDoubleClicked(imgui.MouseButtonLeft) && inTerminal {
 		// Links.DoubleClick: open the URL under the cursor on

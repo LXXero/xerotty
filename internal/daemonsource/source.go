@@ -53,6 +53,7 @@ type Source struct {
 	appCursor atomic.Bool
 	altScreen atomic.Bool
 	bracketed atomic.Bool
+	mouseMode atomic.Uint32 // MouseTracking<<1 | MouseSGR, from TabState
 
 	// Client-side scrollback ring, fed by MsgScrollbackAppend. Each
 	// entry is one row of cells. Oldest at index 0, newest at the
@@ -684,6 +685,13 @@ func (s *Source) AppCursorMode() bool { return s.appCursor.Load() }
 // cells, not mode switches, so it can't know this on its own).
 func (s *Source) IsAltScreen() bool { return s.altScreen.Load() }
 
+// MouseMode reports the foreground app's mouse tracking, mirrored
+// from the daemon via TabState. Off when the daemon predates it.
+func (s *Source) MouseMode() terminal.MouseMode {
+	mm := s.mouseMode.Load()
+	return terminal.MouseMode{Tracking: int(mm >> 1), SGR: mm&1 != 0}
+}
+
 // BracketedPasteMode reports whether the foreground app enabled
 // DECSET 2004, mirrored from the daemon via TabState like
 // AppCursorMode. False when the daemon predates the field.
@@ -935,6 +943,11 @@ func (s *Source) applyTabState(f *protocol.TabState) {
 	s.appCursor.Store(f.AppCursorMode)
 	s.altScreen.Store(f.AltScreen)
 	s.bracketed.Store(f.BracketedPaste)
+	mm := uint32(f.MouseTracking) << 1
+	if f.MouseSGR {
+		mm |= 1
+	}
+	s.mouseMode.Store(mm)
 	// Title changes fire SetOnTitle callbacks the same way the
 	// MsgTitle path does for in-process tabs (tabs.NewTab installs
 	// a callback that updates tab.Title). Only fire on actual
