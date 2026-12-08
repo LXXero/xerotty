@@ -398,15 +398,19 @@ func TestDisconnectDrainsInputWhilePTYKeepsUp(t *testing.T) {
 }
 
 // TestMouseInputDroppedUnderBacklog: while a stalled app's input is
-// queued, mouse reports are dropped instead of filling the queue and
-// closing the connection; keystrokes still queue and arrive in order.
+// queued, mouse motion and wheel reports are dropped instead of filling
+// the queue and closing the connection; keystrokes and button presses
+// and releases still queue and arrive in order.
 func TestMouseInputDroppedUnderBacklog(t *testing.T) {
 	first := bytes.Repeat([]byte("x"), 4<<20)
 	b := startBlockedInputConn(t, first)
 	writeInputFrame(t, b.peer, b.tab.ID, []byte("<k1>"))
+	writeInputFrame(t, b.peer, b.tab.ID, []byte("\x1b[<0;1;1M")) // press
 	for i := 0; i < 2*inputQueueCap; i++ {
-		writeInputFrame(t, b.peer, b.tab.ID, []byte("\x1b[<35;1;1M"))
+		writeInputFrame(t, b.peer, b.tab.ID, []byte("\x1b[<35;1;1M")) // motion
+		writeInputFrame(t, b.peer, b.tab.ID, []byte("\x1b[<65;1;1M")) // wheel
 	}
+	writeInputFrame(t, b.peer, b.tab.ID, []byte("\x1b[<0;1;1m")) // release
 	writeInputFrame(t, b.peer, b.tab.ID, []byte("<k2>"))
 	select {
 	case <-b.readDone:
@@ -414,5 +418,23 @@ func TestMouseInputDroppedUnderBacklog(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	b.resume(t)
-	waitForPTYOutput(t, b.output, append(append([]byte(nil), first...), "<k1><k2>"...))
+	waitForPTYOutput(t, b.output, append(append([]byte(nil), first...), "<k1>\x1b[<0;1;1M\x1b[<0;1;1m<k2>"...))
+}
+
+func TestDroppableMouseReport(t *testing.T) {
+	for in, want := range map[string]bool{
+		"\x1b[<0;5;5M":  false, // press
+		"\x1b[<0;5;5m":  false, // release
+		"\x1b[<16;5;5M": false, // ctrl+press
+		"\x1b[<35;5;5M": true,  // motion
+		"\x1b[<64;5;5M": true,  // wheel
+		"\x1b[M !!":     false, // X10 press
+		"\x1b[M#!!":     false, // X10 release
+		"\x1b[MC!!":     true,  // X10 motion (3+32)
+		"\x1b[M`!!":     true,  // X10 wheel (64)
+	} {
+		if got := droppableMouseReport([]byte(in)); got != want {
+			t.Errorf("%q: got %v, want %v", in, got, want)
+		}
+	}
 }

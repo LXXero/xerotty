@@ -2,6 +2,7 @@ package app
 
 import (
 	"sync"
+	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"github.com/charmbracelet/x/ansi"
@@ -31,21 +32,14 @@ type mouseReportState struct {
 	col, row int     // cell of the last reported event
 	wheelAcc float32 // fractional wheel motion not yet reported
 	out      *mouseQueue
-	// For an in-process tab: motion and wheel reports sent since its
-	// screen last changed (see sendMouse).
-	quietSrc   terminal.Source
-	quietGen   uint64
-	quietCount int
 }
 
-// quietLimit is how many motion and wheel reports an in-process tab
-// gets while its screen does not change. Its PTY write runs on this
-// process, and keystrokes block once the app's input buffer is full,
-// so an app that stopped reading must not have that buffer filled by
-// pointer motion alone. An app that reacts to the mouse redraws and
-// resets the count; one that ignores hover loses nothing. Daemon tabs
-// are protected by the daemon, which drops mouse input under backlog.
-const quietLimit = 64
+// Mouse reports to an in-process tab are written by this process, so,
+// like keystrokes and pastes, they can fill the input buffer of an app
+// that stopped reading, and the next keystroke then blocks the render
+// thread. That risk predates mouse reporting and is not handled here;
+// daemon tabs do not have it (the daemon writes the PTY, and drops
+// mouse motion under backlog).
 
 type mouseWrite struct {
 	src terminal.Source
@@ -61,12 +55,13 @@ type mouseQueue struct {
 	items  []mouseWrite
 	wake   chan struct{}
 	closed bool
+	done   chan struct{} // closed when the writer exits
 }
 
 const mouseQueueLen = 256
 
 func newMouseQueue() *mouseQueue {
-	q := &mouseQueue{wake: make(chan struct{}, 1)}
+	q := &mouseQueue{wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go q.run()
 	return q
 }
@@ -86,6 +81,7 @@ func (q *mouseQueue) push(m mouseWrite, droppable bool) {
 }
 
 func (q *mouseQueue) run() {
+	defer close(q.done)
 	for range q.wake {
 		for {
 			q.mu.Lock()
@@ -173,15 +169,6 @@ func (w *Window) sendMouse(src terminal.Source, b []byte, droppable bool) {
 		return
 	}
 	st := &w.mouseRep
-	if _, inProcess := src.(*terminal.Terminal); inProcess && droppable {
-		if gen := src.RenderGeneration(); src != st.quietSrc || gen != st.quietGen {
-			st.quietSrc, st.quietGen, st.quietCount = src, gen, 0
-		}
-		if st.quietCount >= quietLimit {
-			return
-		}
-		st.quietCount++
-	}
 	if st.out == nil {
 		st.out = newMouseQueue()
 	}
@@ -342,6 +329,18 @@ func (w *Window) endMouseReporting() {
 	}
 	if st.out != nil {
 		st.out.close()
+		// Give the writer a moment to deliver what is queued (the
+		// release above among it) before the caller detaches the
+		// tabs, after which a daemon tab discards writes. A writer
+		// stuck on an app that stopped reading is not waited for.
+		select {
+		case <-st.out.done:
+		case <-time.After(mouseDrainWait):
+		}
 		st.out = nil
 	}
 }
+
+// mouseDrainWait bounds how long closing a window waits for its
+// queued mouse reports to be written.
+const mouseDrainWait = 200 * time.Millisecond

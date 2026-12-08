@@ -1225,12 +1225,13 @@ func (c *clientConn) enqueueInput(id uint32, b []byte, paste bool) error {
 	if len(b) > 0 && !mouse {
 		c.noteSizeActivity(id)
 	}
-	// A mouse report is dropped, not queued, while earlier input is
-	// still waiting: a healthy app drains the queue at once, so only an
-	// app that stopped reading backs it up, and pointer motion alone
-	// must not fill the queue and close the whole connection (or crowd
-	// out keystrokes).
-	if mouse && len(c.inputCh) > 0 {
+	// A mouse motion or wheel report is dropped, not queued, while
+	// earlier input is still waiting: a healthy app drains the queue
+	// at once, so only an app that stopped reading backs it up, and
+	// pointer motion alone must not fill the queue and close the whole
+	// connection (or crowd out keystrokes). Presses and releases are
+	// queued like keystrokes, so an app never loses a release.
+	if mouse && len(c.inputCh) > 0 && droppableMouseReport(b) {
 		return nil
 	}
 	return c.enqueueInputForTab(t, b, paste)
@@ -1301,6 +1302,30 @@ func (c *clientConn) inputCancelled() bool {
 // CLAIM is gated — the bytes are still written to the PTY regardless.
 func looksLikeMouseInput(b []byte) bool {
 	return len(b) >= 3 && b[0] == 0x1b && b[1] == '[' && (b[2] == 'M' || b[2] == '<')
+}
+
+// droppableMouseReport reports whether a mouse report (one that
+// passed looksLikeMouseInput) is motion or wheel rather than a button
+// press or release: the button code carries the motion bit (32) or the
+// wheel bit (64). SGR sends the code as decimal digits after "CSI <";
+// the X10 encoding sends it as one byte offset by 32 after "CSI M".
+func droppableMouseReport(b []byte) bool {
+	var code int
+	if b[2] == '<' {
+		i := 3
+		for ; i < len(b) && b[i] >= '0' && b[i] <= '9'; i++ {
+			code = code*10 + int(b[i]-'0')
+		}
+		if i == 3 {
+			return false
+		}
+	} else {
+		if len(b) < 4 {
+			return false
+		}
+		code = int(b[3]) - 32
+	}
+	return code&(32|64) != 0
 }
 
 // noteSizeActivity makes THIS client the size owner of the tab when it
