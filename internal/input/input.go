@@ -77,6 +77,15 @@ func tildeKey(n int, plain []byte, mod int) []byte {
 	return fmt.Appendf(nil, "\x1b[%d;%d~", n, mod)
 }
 
+// withMeta prefixes ESC when Alt is held: the meta convention for keys
+// with no CSI modifier form.
+func withMeta(alt bool, b ...byte) []byte {
+	if alt {
+		return append([]byte{0x1b}, b...)
+	}
+	return b
+}
+
 // homeEndKey is Home (which="H") or End (which="F") with modifiers.
 func homeEndKey(which string, mode string, app, ctrl, shift, alt bool) []byte {
 	return letterKey(which[0], homeEndSeq(which, mode, app), xtermModifier(ctrl, shift, alt))
@@ -159,11 +168,21 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 	// ModCtrl and triggers keybinds — physical Ctrl arrives as Super
 	// (and ctrlPhysical above), so Ctrl+Shift+- can't collide with a
 	// "Ctrl+Shift+-" keybind there at all.
-	if ctrlPhysical && !alt && !shift {
+	//
+	// Ctrl+2..8 are the X11/xterm control-digit map (2=NUL, 3=ESC,
+	// 4=FS, 5=GS, 6=RS, 7=US, 8=DEL). Ctrl+Alt sends the same byte
+	// behind ESC, the meta prefix (Ctrl+Alt+H is ESC ^H, emacs
+	// backward-kill-word); SDL delivers no text for Ctrl chords, so
+	// without this the chord vanished.
+	if ctrlPhysical && !shift {
+		var meta []byte
+		if alt {
+			meta = []byte{0x1b}
+		}
 		for k := imgui.KeyA; k <= imgui.KeyZ; k++ {
 			if imgui.IsKeyPressedBool(k) {
 				code := byte(k-imgui.KeyA) + 1
-				events = append(events, KeyEvent{Bytes: []byte{code}})
+				events = append(events, KeyEvent{Bytes: append(append([]byte{}, meta...), code)})
 			}
 		}
 		punct := []struct {
@@ -175,10 +194,17 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 			{imgui.KeyBackslash, 0x1C},
 			{imgui.KeyRightBracket, 0x1D},
 			{imgui.KeySlash, 0x1F},
+			{imgui.Key2, 0x00},
+			{imgui.Key3, 0x1B},
+			{imgui.Key4, 0x1C},
+			{imgui.Key5, 0x1D},
+			{imgui.Key6, 0x1E},
+			{imgui.Key7, 0x1F},
+			{imgui.Key8, 0x7F},
 		}
 		for _, p := range punct {
 			if imgui.IsKeyPressedBool(p.key) {
-				events = append(events, KeyEvent{Bytes: []byte{p.code}})
+				events = append(events, KeyEvent{Bytes: append(append([]byte{}, meta...), p.code)})
 			}
 		}
 		if len(events) > 0 {
@@ -210,7 +236,11 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 		fn     func(ctrl, shift, alt, appMode bool) KeyEvent
 	}
 
-	enterFn := func(_, shift, _, _ bool) KeyEvent {
+	enterFn := func(_, shift, alt, _ bool) KeyEvent {
+		if alt {
+			// Alt is the meta prefix: ESC CR (xterm, ghostty, kitty).
+			return KeyEvent{Bytes: []byte("\x1b\r")}
+		}
 		if shift {
 			// "newline" (default): \n — distinguishable from plain
 			// Enter's \r so apps like REPLs / chat UIs can detect
@@ -247,14 +277,21 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 		// (hold backspace to delete a word, hold arrow to navigate).
 		{imgui.KeyEnter, true, enterFn},
 		{imgui.KeyKeypadEnter, true, enterFn},
-		{imgui.KeyBackspace, true, func(_, _, _, _ bool) KeyEvent {
-			return KeyEvent{Bytes: []byte{bsByte}}
-		}},
-		{imgui.KeyTab, true, func(_, shift, _, _ bool) KeyEvent {
-			if shift {
-				return KeyEvent{Bytes: []byte("\x1b[Z")}
+		// Ctrl+Backspace sends the other erase byte and Alt adds the
+		// meta prefix, as xterm, ghostty and kitty do, so shells and
+		// editors can bind them to delete a word.
+		{imgui.KeyBackspace, true, func(ctrl, _, alt, _ bool) KeyEvent {
+			b := bsByte
+			if ctrl {
+				b = 0x7f ^ 0x08 ^ bsByte
 			}
-			return KeyEvent{Bytes: []byte("\t")}
+			return KeyEvent{Bytes: withMeta(alt, b)}
+		}},
+		{imgui.KeyTab, true, func(_, shift, alt, _ bool) KeyEvent {
+			if shift {
+				return KeyEvent{Bytes: withMeta(alt, []byte("\x1b[Z")...)}
+			}
+			return KeyEvent{Bytes: withMeta(alt, '\t')}
 		}},
 		// Escape: explicitly no-repeat. With repeat=true, holding
 		// Escape for >500ms triggers OS key-repeat at ~30ms intervals.
@@ -264,8 +301,8 @@ func PollKeys(keybinds map[string]string, appMode bool, opts KeyOptions) []KeyEv
 		// immediately closed again by the still-streaming repeats.
 		// Real terminal apps that want repeated Escape are vanishingly
 		// rare.
-		{imgui.KeyEscape, false, func(_, _, _, _ bool) KeyEvent {
-			return KeyEvent{Bytes: []byte{0x1b}}
+		{imgui.KeyEscape, false, func(_, _, alt, _ bool) KeyEvent {
+			return KeyEvent{Bytes: withMeta(alt, 0x1b)}
 		}},
 		{imgui.KeyDelete, true, func(ctrl, shift, alt, _ bool) KeyEvent {
 			return KeyEvent{Bytes: tildeKey(3, delBytes, xtermModifier(ctrl, shift, alt))}
