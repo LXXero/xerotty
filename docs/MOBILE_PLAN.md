@@ -480,7 +480,14 @@ window for anything that sends Enter or Ctrl-C. Kinds of action:
 | Sequence | "save and quit" | `InputBytes` of `ESC : w q CR` |
 | Command | "git status" | `InputBytes` of `git status` plus `CR` |
 | Text template | "commit message" | `InputPaste` of validated text, no Enter |
-| App action | "next tab", "fit mode", "scroll up" | phone UI only, nothing sent |
+| App action | "next tab", "fit mode", "scroll up" | same handler as the corresponding touch control; see below |
+
+App actions follow the same protocol rules as touch controls. Switching
+the locally viewed tab sends no `TabFocus` ([2.4](#24-protocol-subset-the-phone-uses)).
+"Fit mode" performs the size reports in [3.3](#33-fit-mode), and returning
+to pan/zoom may detach and reattach. "Scroll up" can fetch older rows
+with `ScrollbackRequest` or send arrow-key `InputBytes` on the alternate
+screen ([8.5](#85-scrollback)). These actions are not all network-free.
 
 Text templates use the same final validation and review as dictation
 ([6.1](#61-dictation-text-inserted-never-executed)): replace CR/LF with
