@@ -434,8 +434,14 @@ The user holds a mic button and speaks. The recognized text is shown in
 an edit field above the key bar, where the user can correct it, then
 **inserted with `InputPaste`** ([5.3](#53-paste-inputpaste)). Dictation
 **never appends Enter**. Running it is a separate tap on Enter.
-Bracketed paste then protects shells and editors that support it from
-treating a newline in the dictated text as "run".
+Before insertion, replace CR/LF with spaces and reject other control
+characters (including ESC), showing the resulting text for review.
+Apply this check after recognizer tuning and user edits, immediately
+before sending. This keeps dictation from supplying Enter or terminal
+escape sequences itself. `InputPaste` alone cannot enforce that:
+without bracketed-paste mode the daemon sends the payload unchanged
+(`internal/terminal/input_write.go:94-101`). Do not rely on the cached
+`TabState.BracketedPaste` value to bypass this check.
 
 Terminal tuning of the recognizer output, all on the phone:
 
