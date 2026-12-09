@@ -472,8 +472,18 @@ window for anything that sends Enter or Ctrl-C. Kinds of action:
 | Key | "control c", "escape", "tab" | `InputBytes` of that key |
 | Sequence | "save and quit" | `InputBytes` of `ESC : w q CR` |
 | Command | "git status" | `InputBytes` of `git status` plus `CR` |
-| Text template | "commit message" | `InputPaste` of a template, no Enter |
+| Text template | "commit message" | `InputPaste` of validated text, no Enter |
 | App action | "next tab", "fit mode", "scroll up" | phone UI only, nothing sent |
+
+Text templates use the same final validation and review as dictation
+([6.1](#61-dictation-text-inserted-never-executed)): replace CR/LF with
+spaces and reject other control characters, after template expansion
+and user edits, immediately before sending. Apply this to built-in,
+edited and imported templates. An embedded newline could otherwise
+execute a command when bracketed paste is off
+(`internal/terminal/input_write.go:94-101`). To send Enter or control
+keys deliberately, save a Key, Sequence or Command action instead;
+never silently promote a text template to one of those actions.
 
 Running a sequence and inserting dictated text use different messages
 on purpose: a sequence is keystrokes and must reach the application as
