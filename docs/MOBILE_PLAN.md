@@ -235,6 +235,13 @@ A tab has one PTY, so one grid size, however many clients view it.
   claim stamp** among clients that have a non-zero desired size. If no
   client has one, the grid is left as it is
   (`internal/daemon/daemon.go:560-597`). The other clients letterbox.
+  Exception after a daemon handoff: a tab can carry an owner stamp
+  (`sizeOwnerSeq`), which counts as owned before any client reports a
+  size (`internal/daemon/daemon.go:512-525`). Reconciliation preserves
+  the carried grid while that stamp is newer than the best attached
+  claimant (`internal/daemon/daemon.go:598-602`). A first size report
+  therefore does not take ownership in that case either; a genuine
+  subsequent resize or input with a reported size claims it normally.
 - A client **claims** (gets a new stamp) when:
   - it sends a `Resize` whose size differs from its previous one, except
     for its **first** size report on that subscription while another
@@ -342,7 +349,10 @@ Transitions with the current protocol:
    desired size 0. In pan/zoom nothing is sent. For every surviving tab
    remembered in fit mode, the phone sends its size again, including
    tabs not currently viewed; as in transition 2 this does not take the grid
-   from the desktop until the phone types. This matches the daemon's
+   from the desktop until the phone types. After a daemon handoff, a
+   carried owner stamp likewise preserves the old grid even if no
+   desktop is currently attached ([3.1](#31-how-the-daemon-picks-the-size-today)).
+   This matches the daemon's
    stated reason for the rule: a client whose connection cycles must
    not steal the grid with nobody at the keyboard
    (`internal/daemon/conn.go:1157-1164`).
