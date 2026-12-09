@@ -64,12 +64,18 @@ and is not what the phone wants: `internal/runner/serve.go:52-53`,
 `:96-107`.)
 
 The phone has no `ssh(1)` to spawn, so the app embeds an SSH client
-library (a Dart SSH implementation), opens one session channel, execs
+library, **dartssh2**, opens one session channel without a PTY, execs
 `xerotty serve --stdio` on it (the same default command line,
 `internal/clientproto/ssh.go:66-68`), and treats the channel's
 stdout/stdin as the framed byte stream. **No new daemon listener and no
 new authentication path**: the phone is one more SSH client of the
 host, like the desktop GUI's remote attach.
+
+Use dartssh2 key authentication and wire its `onVerifyHostKey` callback
+to the pinned-host-key policy in [section 7](#7-security); do not leave
+the callback unset. See the package
+[documentation](https://pub.dev/packages/dartssh2) for the SSH API.
+These are phone implementation choices, not existing Go code.
 
 ### 2.2 Framing and handshake
 
@@ -130,7 +136,8 @@ so the client never has to handle a gap in diffs
 
 The phone keeps, per tab: the current grid (applying `CellFull` and
 `CellDiff`), the cursor, and a window of scrollback rows. Rendering is
-drawing that grid with a monospace font ([section 8](#8-rendering)).
+drawing that grid with a Flutter `CustomPainter` and a monospace font
+([section 8](#8-rendering)); no VT parser is added to the phone.
 
 ### 2.4 Protocol subset the phone uses
 
