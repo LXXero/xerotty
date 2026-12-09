@@ -381,8 +381,13 @@ cards, one per tab, tap to open.
   `:763-781`). Apply a `TopologyChanged` only when its `Revision` is
   greater than the last one applied (`internal/protocol/messages.go:770-774`).
 - Each card shows:
-  - the label: `TabInfo.Name` if set, else `Title`
-    (`internal/protocol/messages.go:241-249`);
+  - the label: initially `TabInfo.Name` if set, else `Title`
+    (`internal/protocol/messages.go:241-249`). Update both from
+    `TabState.Name` and `TabState.Title`, including empty values
+    (`internal/protocol/messages.go:624-633`). The daemon sends title
+    and rename updates through `TabState`
+    (`internal/daemon/conn.go:1796-1847`); do not wait for a structural
+    `TopologyChanged` or a separate `Title` frame;
   - from `TabState`: the working directory and foreground process
     (`internal/protocol/messages.go:614-617`) and time since last output
     (`:635-644`);
