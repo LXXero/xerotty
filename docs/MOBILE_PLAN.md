@@ -324,10 +324,17 @@ Transitions with the current protocol:
    (`internal/daemon/conn.go:691-695`, `:1677-1699`), and a reattach
    resubscribes with desired size 0
    (`internal/daemon/conn.go:1012-1019`, `:1648-1653`). It repaints every
-   tab, so it is a stopgap.
+   tab, so it is a stopgap. This resets size reports for **all tabs**,
+   including other tabs the phone left in fit mode. Treat the operation
+   as a session reconnect: pause input, rebuild from `Attached`, and
+   resend the desired size for every surviving tab still in fit mode;
+   send no size for tabs in pan/zoom. Those first reports obey transition
+   2 and do not automatically regain ownership from a desktop. Do not
+   replay old keystrokes or send synthetic input to reclaim the sizes.
 7. **After a reconnect.** A new connection's subscriptions start at
-   desired size 0. In pan/zoom nothing is sent. In fit mode the phone
-   sends its size again; as in transition 2 this does not take the grid
+   desired size 0. In pan/zoom nothing is sent. For every surviving tab
+   remembered in fit mode, the phone sends its size again, including
+   tabs not currently viewed; as in transition 2 this does not take the grid
    from the desktop until the phone types. This matches the daemon's
    stated reason for the rule: a client whose connection cycles must
    not steal the grid with nobody at the keyboard
