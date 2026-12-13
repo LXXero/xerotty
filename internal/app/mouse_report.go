@@ -231,6 +231,13 @@ func (w *Window) reportMouse(tab *tabs.Tab, col, row int, inTerminal, sampleOnly
 	if mm.Tracking == 0 || imgui.IsKeyDown(imgui.ModShift) || !inTerminal {
 		return false
 	}
+	if pressed[0] && w.doubleClickOpensLink(tab, col, row) {
+		// The second click of a double-click on a link opens it
+		// (links.double_click), as Ctrl+click does: the caller's
+		// double-click path handles it. The first click already
+		// reached the app.
+		return false
+	}
 	for i, b := range reportButtons {
 		if !pressed[i] {
 			continue
@@ -255,6 +262,20 @@ func (w *Window) reportMouse(tab *tabs.Tab, col, row int, inTerminal, sampleOnly
 // hover.
 func (w *Window) linkUnder(tab *tabs.Tab, col, row int) bool {
 	if !w.app.cfg.Links.Enabled || !w.app.cfg.Links.CtrlClick {
+		return false
+	}
+	scrollOff := 0
+	if s, ok := w.scroll[tab.ID]; ok {
+		scrollOff = s.Offset
+	}
+	return detectLinkAt(tab.Terminal, col, row, scrollOff) != nil
+}
+
+// doubleClickOpensLink reports whether this frame's left press is
+// the second click of a double-click on a link that
+// links.double_click opens.
+func (w *Window) doubleClickOpensLink(tab *tabs.Tab, col, row int) bool {
+	if !w.app.cfg.Links.Enabled || !w.app.cfg.Links.DoubleClick || !imgui.IsMouseDoubleClicked(imgui.MouseButtonLeft) {
 		return false
 	}
 	scrollOff := 0
