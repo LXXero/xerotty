@@ -38,6 +38,7 @@ import (
 type fakeBackend struct {
 	tabs    []guimcp.TabRef
 	created []string
+	cwds    []string
 	closed  []string
 	renamed []string
 
@@ -100,10 +101,11 @@ func (f *fakeBackend) WaitEvents(ctx context.Context, host string, q tabevents.Q
 
 func (f *fakeBackend) ListTabs() []guimcp.TabRef { return f.tabs }
 
-func (f *fakeBackend) CreateTab(host, name string, cols, rows int) (string, bool, error) {
+func (f *fakeBackend) CreateTab(host, name string, cols, rows int, cwd string) (string, bool, error) {
 	if host == "" {
 		host = "local"
 	}
+	f.cwds = append(f.cwds, cwd)
 	f.created = append(f.created, host+"/"+name)
 	// Second create under the same name reports reuse, mirroring the
 	// daemon's find-or-create semantics.
@@ -524,5 +526,47 @@ func TestCreateTabAttachFailure(t *testing.T) {
 	}
 	if len(fb.created) != 0 {
 		t.Fatalf("tab created despite the failed attach: %v", fb.created)
+	}
+}
+
+// create_tab hands cwd to the backend, through tools/call as well as
+// the direct method.
+func TestCreateTabCwd(t *testing.T) {
+	fb := &fakeBackend{}
+	c, done := dial(t, startServer(t, fb))
+	defer done()
+	if _, rerr := c.call(t, 1, "create_tab", map[string]any{"name": "a", "cwd": "/srv/a"}); rerr != nil {
+		t.Fatalf("create_tab: %+v", rerr)
+	}
+	if _, rerr := c.call(t, 2, "tools/call", map[string]any{
+		"name": "create_tab", "arguments": map[string]any{"host": "kh", "name": "b", "cwd": "/srv/b"},
+	}); rerr != nil {
+		t.Fatalf("tools/call create_tab: %+v", rerr)
+	}
+	if want := []string{"/srv/a", "/srv/b"}; !slices.Equal(fb.cwds, want) {
+		t.Fatalf("cwds = %q, want %q", fb.cwds, want)
+	}
+}
+
+// An argument a tool does not take is an error, not silently dropped.
+func TestUnknownArgumentRejected(t *testing.T) {
+	fb := &fakeBackend{}
+	c, done := dial(t, startServer(t, fb))
+	defer done()
+	for i, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_tab", map[string]any{"name": "x", "folder": "/tmp"}},
+		{"list_tabs", map[string]any{"host": "kh"}},
+		{"close_tab", map[string]any{"tab_id": "local:1", "force": true}},
+	} {
+		_, rerr := c.call(t, i+1, "tools/call", map[string]any{"name": call.tool, "arguments": call.args})
+		if rerr == nil || !strings.Contains(rerr.Message, "unknown field") {
+			t.Fatalf("%s with %v: error = %+v, want unknown field", call.tool, call.args, rerr)
+		}
+	}
+	if len(fb.created) != 0 || len(fb.closed) != 0 {
+		t.Fatalf("tool ran despite the bad argument: created %v closed %v", fb.created, fb.closed)
 	}
 }

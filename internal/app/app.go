@@ -1682,7 +1682,7 @@ func (a *App) SourceFor(nsID string) (*daemonsource.Source, bool) {
 // client), never the GUI. The GUI tab materializes via the daemon's
 // MsgTopologyChanged broadcast → applyPendingTopology on the main
 // thread, the same route as a tab created by any other client.
-func (a *App) CreateTab(host, name string, cols, rows int) (string, bool, error) {
+func (a *App) CreateTab(host, name string, cols, rows int, cwd string) (string, bool, error) {
 	hubs := a.hubsByName()
 	if host == "" {
 		if _, n := a.getDaemonHub(); n != "" {
@@ -1695,7 +1695,7 @@ func (a *App) CreateTab(host, name string, cols, rows int) (string, bool, error)
 	if !ok || hub == nil {
 		return "", false, fmt.Errorf("no daemon hub for host %q", host)
 	}
-	src, reused, err := hub.NewNamedTab(name, cols, rows, "")
+	src, reused, err := hub.NewNamedTab(name, cols, rows, cwd)
 	if err != nil {
 		return "", false, err
 	}

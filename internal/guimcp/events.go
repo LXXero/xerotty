@@ -231,7 +231,7 @@ func (s *Server) waitForEvents(ctx context.Context, id json.RawMessage, params j
 		Hosts     []string `json:"hosts"`
 	}
 	if len(params) > 0 {
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeArgs(params, &p); err != nil {
 			return rpcErrResp(id, -32602, err.Error())
 		}
 	}

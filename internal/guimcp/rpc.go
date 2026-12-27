@@ -1,6 +1,9 @@
 package guimcp
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -28,4 +31,13 @@ func okResp(id json.RawMessage, payload any) *rpcResponse {
 
 func rpcErrResp(id json.RawMessage, code int, msg string) *rpcResponse {
 	return &rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}}
+}
+
+// decodeArgs decodes a tool's arguments and refuses any name the tool
+// does not take, so a misspelled or unsupported argument is an error
+// instead of being dropped.
+func decodeArgs(params json.RawMessage, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(params))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
