@@ -333,16 +333,18 @@ extern "C" int platform_init(const char* title, int width, int height) {
         // the long blocked-cgo stretches, multiplying wakeups). We
         // SELF-pace (glow ticks + event-driven frames), so the vsync
         // block buys nothing: on macOS the WindowServer composites
-        // at its own rhythm regardless. Prefer MAILBOX (no block, no
-        // tear), fall back IMMEDIATE on darwin; Linux keeps VSYNC by
-        // default. XEROTTY_NO_VSYNC forces IMMEDIATE anywhere.
+        // at its own rhythm regardless. On Wayland VSYNC (Vulkan FIFO)
+        // is worse than slow: Mesa's WSI waits for the compositor's
+        // frame events with no time limit, and a hidden or fully
+        // covered window (minimized, a screenshot tool's overlay) gets
+        // none, so the swapchain acquire froze the GUI until it was
+        // killed. Prefer MAILBOX (no block, no tear), fall back
+        // IMMEDIATE, everywhere. XEROTTY_NO_VSYNC forces IMMEDIATE.
         gi.PresentMode = SDL_GPU_PRESENTMODE_VSYNC;
-#ifdef __APPLE__
         if (SDL_WindowSupportsGPUPresentMode(g_gpu_dev, g_window, SDL_GPU_PRESENTMODE_MAILBOX))
             gi.PresentMode = SDL_GPU_PRESENTMODE_MAILBOX;
         else if (SDL_WindowSupportsGPUPresentMode(g_gpu_dev, g_window, SDL_GPU_PRESENTMODE_IMMEDIATE))
             gi.PresentMode = SDL_GPU_PRESENTMODE_IMMEDIATE;
-#endif
         if (SDL_getenv("XEROTTY_NO_VSYNC"))
             gi.PresentMode = SDL_GPU_PRESENTMODE_IMMEDIATE;
         // Main (hidden) window's swapchain follows the same mode.
