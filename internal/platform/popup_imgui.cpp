@@ -372,8 +372,11 @@ fail_init:
     // against the right context. Main's GL ctx was never made
     // non-current by the popup path (the popup used SDL_Renderer not
     // GL), but on Wayland/some drivers a stale "no current context"
-    // state can linger after sub-window destruction.
-    SDL_GL_MakeCurrent(g_window, g_gl_ctx);
+    // state can linger after sub-window destruction. Only on the GL
+    // backend: with SDL_GPU there is no GL context, and after the
+    // popup's GL renderer is gone SDL_GL_MakeCurrent(window, NULL)
+    // segfaults inside SDL 3.4 on Wayland.
+    if (g_gl_ctx) SDL_GL_MakeCurrent(g_window, g_gl_ctx);
 
     ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
     return 0;
