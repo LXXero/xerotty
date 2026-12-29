@@ -1479,6 +1479,11 @@ func (t *Terminal) readPTYLoop() (again bool) {
 	}
 }
 
+// FeedOutput hands p to the emulator as if the child had written it,
+// with the same locking and generation bump as real PTY output. For
+// tests and benchmarks in other packages; the child never sees it.
+func (t *Terminal) FeedOutput(p []byte) { t.ingest(p) }
+
 // ingest feeds one cleaned PTY chunk to the emulator. publishMu
 // serializes it with daemon-side bulk snapshots so they see a
 // consistent grid + scrollback rather than a half-shifted mid-write

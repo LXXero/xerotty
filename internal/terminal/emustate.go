@@ -55,7 +55,33 @@ type EmuState struct {
 func (t *Terminal) CaptureEmuState() EmuState {
 	t.publishMu.Lock()
 	defer t.publishMu.Unlock()
-	st := EmuState{Screen: t.viewportLocked()}
+	st := t.captureEmuStateLocked()
+	st.Screen = t.viewportLocked()
+	return st
+}
+
+// CaptureEmuStateSince is CaptureEmuState for a caller that keeps the
+// screen from an earlier capture: Screen is filled only when the render
+// generation differs from gen (or force is set). gen is
+// read under the same publishMu hold as the rest, and every emulator
+// write and resize bumps it under that lock, so an equal generation
+// means the caller's screen is still exact.
+func (t *Terminal) CaptureEmuStateSince(gen uint64, force bool) (st EmuState, cur uint64, changed bool) {
+	t.publishMu.Lock()
+	defer t.publishMu.Unlock()
+	st = t.captureEmuStateLocked()
+	cur = t.renderGen.Load()
+	if force || cur != gen {
+		st.Screen = t.viewportLocked()
+		changed = true
+	}
+	return st, cur, changed
+}
+
+// captureEmuStateLocked is everything but the screen. Caller holds
+// publishMu.
+func (t *Terminal) captureEmuStateLocked() EmuState {
+	var st EmuState
 	pos := t.Emu.CursorPosition()
 	st.CursorRow, st.CursorCol = pos.Y, pos.X
 	st.CursorStyle, st.CursorBlink, st.CursorStyleSet = t.CursorStyle()

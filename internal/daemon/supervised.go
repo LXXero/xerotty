@@ -49,6 +49,9 @@ type supervision struct {
 	timer  *time.Timer // pending push; nil when none
 	due    time.Time   // when the pending push fires
 	last   time.Time   // when the previous push started
+
+	sendMu sync.Mutex // serializes sendState; guards buf
+	buf    []byte     // marshal buffer kept between pushes
 }
 
 // SetSupervisor attaches the control channel to the supervisor and
@@ -160,8 +163,12 @@ func (d *Daemon) sendState(s *supervision) {
 		// handoff that follows supersedes anything sent now.
 		return
 	}
+	// One push at a time, so the marshal buffer can be reused: Send
+	// writes it out before returning.
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
 	st := d.SnapshotState()
-	b, err := st.MarshalMsg(nil)
+	b, err := st.MarshalMsg(s.buf[:0])
 	if err != nil {
 		log.Printf("xerottyd: marshal state for supervisor: %v", err)
 		return
@@ -173,7 +180,7 @@ func (d *Daemon) sendState(s *supervision) {
 		for i := range st.Tabs {
 			st.Tabs[i].Screen = nil
 		}
-		if b, err = st.MarshalMsg(nil); err != nil {
+		if b, err = st.MarshalMsg(b[:0]); err != nil {
 			log.Printf("xerottyd: marshal state for supervisor: %v", err)
 			return
 		}
@@ -182,6 +189,7 @@ func (d *Daemon) sendState(s *supervision) {
 	if err := s.client.SendState(b); err != nil {
 		log.Printf("xerottyd: send state to supervisor: %v", err)
 	}
+	s.buf = b
 }
 
 // relaySupervisorExits routes supervisor exit notices to the foreign
@@ -230,7 +238,7 @@ func (d *Daemon) SnapshotState() *handoff.State {
 		default:
 		}
 		ts := d.tabMeta(sess, t)
-		tabEmuState(t, &ts)
+		crashEmuState(t, &ts)
 		ts.PtmxFD = -1
 		ts.DiskFD = -1
 		st.Tabs = append(st.Tabs, ts)
@@ -286,7 +294,29 @@ func (d *Daemon) tabMeta(sess *Session, t *Tab) handoff.TabState {
 // (TestCrashStateMatchesUpgradeHandoff holds them to it).
 func tabEmuState(t *Tab, ts *handoff.TabState) {
 	es := t.Term.CaptureEmuState()
-	ts.Screen = trimTrailingBlanks(cellsToProto(es.Screen))
+	setEmuState(ts, es, trimTrailingBlanks(cellsToProto(es.Screen)))
+}
+
+// crashEmuState is tabEmuState for the supervisor's crash state, which
+// is re-sent about twice a second while any tab has output: it reuses
+// the screen of a tab whose render generation has not moved since the
+// last push, so idle tabs cost their modes and cursor and not a full
+// copy of the screen. Cursor, modes, margins and charsets are read
+// fresh every time; they don't all bump the generation.
+func crashEmuState(t *Tab, ts *handoff.TabState) {
+	t.crashMu.Lock()
+	defer t.crashMu.Unlock()
+	term := t.Term
+	es, gen, changed := term.CaptureEmuStateSince(t.crashGen, t.crashTerm != term)
+	if changed {
+		t.crashTerm, t.crashGen = term, gen
+		t.crashScreen = trimTrailingBlanks(cellsToProto(es.Screen))
+	}
+	setEmuState(ts, es, t.crashScreen)
+}
+
+func setEmuState(ts *handoff.TabState, es terminal.EmuState, screen [][]protocol.Cell) {
+	ts.Screen = screen
 	ts.CursorRow, ts.CursorCol = es.CursorRow, es.CursorCol
 	ts.CursorStyle, ts.CursorBlink, ts.StyleSet = es.CursorStyle, es.CursorBlink, es.CursorStyleSet
 	ts.AppCursor = es.AppCursor

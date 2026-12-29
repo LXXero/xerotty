@@ -319,6 +319,17 @@ type Tab struct {
 
 	Term *terminal.Terminal
 
+	// crashScreen caches the trimmed wire screen for the supervisor's
+	// crash state (see crashEmuState), keyed by the terminal and its
+	// render generation, so a push re-encodes only the tabs whose
+	// screens changed. The slices are never written after they are
+	// stored: a push marshals them while another may be replacing the
+	// cache.
+	crashMu     sync.Mutex
+	crashTerm   *terminal.Terminal
+	crashGen    uint64
+	crashScreen [][]protocol.Cell
+
 	// Exited is closed once the PTY child reaps. Subscribers (each
 	// attached client's publishLoop) select on it to know when to
 	// ship MsgChildExit + tear down the per-(client, tab) state.
