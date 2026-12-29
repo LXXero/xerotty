@@ -993,6 +993,12 @@ func (t *Terminal) viewportLocked() [][]uv.Cell {
 func (t *Terminal) SnapshotViewportWire(dst [][]protocol.Cell) [][]protocol.Cell {
 	t.publishMu.Lock()
 	defer t.publishMu.Unlock()
+	return t.viewportWireLocked(dst)
+}
+
+// viewportWireLocked is SnapshotViewportWire for a caller holding
+// publishMu.
+func (t *Terminal) viewportWireLocked(dst [][]protocol.Cell) [][]protocol.Cell {
 	cols := t.Emu.Width()
 	rows := t.Emu.Height()
 	if len(dst) != rows || (rows > 0 && len(dst[0]) != cols) {

@@ -307,10 +307,10 @@ func crashEmuState(t *Tab, ts *handoff.TabState) {
 	t.crashMu.Lock()
 	defer t.crashMu.Unlock()
 	term := t.Term
-	es, gen, changed := term.CaptureEmuStateSince(t.crashGen, t.crashTerm != term)
+	es, screen, gen, changed := term.CaptureEmuStateSince(t.crashGen, t.crashTerm != term)
 	if changed {
 		t.crashTerm, t.crashGen = term, gen
-		t.crashScreen = trimTrailingBlanks(cellsToProto(es.Screen))
+		t.crashScreen = trimTrailingBlanks(screen)
 	}
 	setEmuState(ts, es, t.crashScreen)
 }

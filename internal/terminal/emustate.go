@@ -10,6 +10,7 @@ package terminal
 import (
 	"reflect"
 
+	"github.com/LXXero/xerotty/internal/protocol"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
@@ -61,21 +62,22 @@ func (t *Terminal) CaptureEmuState() EmuState {
 }
 
 // CaptureEmuStateSince is CaptureEmuState for a caller that keeps the
-// screen from an earlier capture: Screen is filled only when the render
-// generation differs from gen (or force is set). gen is
-// read under the same publishMu hold as the rest, and every emulator
-// write and resize bumps it under that lock, so an equal generation
-// means the caller's screen is still exact.
-func (t *Terminal) CaptureEmuStateSince(gen uint64, force bool) (st EmuState, cur uint64, changed bool) {
+// screen from an earlier capture. The screen comes back in wire form,
+// and only when the render generation differs from gen (or force is
+// set); st.Screen stays nil. gen is read under the same publishMu hold
+// as the rest, and every emulator write and resize bumps it under that
+// lock, so an equal generation means the caller's screen is still
+// exact.
+func (t *Terminal) CaptureEmuStateSince(gen uint64, force bool) (st EmuState, screen [][]protocol.Cell, cur uint64, changed bool) {
 	t.publishMu.Lock()
 	defer t.publishMu.Unlock()
 	st = t.captureEmuStateLocked()
 	cur = t.renderGen.Load()
 	if force || cur != gen {
-		st.Screen = t.viewportLocked()
+		screen = t.viewportWireLocked(nil)
 		changed = true
 	}
-	return st, cur, changed
+	return st, screen, cur, changed
 }
 
 // captureEmuStateLocked is everything but the screen. Caller holds

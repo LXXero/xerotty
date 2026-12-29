@@ -128,16 +128,23 @@ func (c *Conn) Send(kind byte, payload []byte, fds ...int) error {
 	if len(payload) > MaxFrame {
 		return fmt.Errorf("supervise: frame of %d bytes exceeds limit", len(payload))
 	}
-	buf := make([]byte, 5+len(payload))
-	binary.BigEndian.PutUint32(buf, uint32(len(payload)))
-	buf[4] = kind
-	copy(buf[5:], payload)
-	var oob []byte
-	if len(fds) > 0 {
-		oob = syscall.UnixRights(fds...)
-	}
+	var hdr [5]byte
+	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+	hdr[4] = kind
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if len(fds) == 0 {
+		// No descriptors to attach: write header and payload with one
+		// writev instead of copying a multi-megabyte state frame into
+		// a fresh buffer twice a second.
+		bufs := net.Buffers{hdr[:], payload}
+		_, err := bufs.WriteTo(c.uc)
+		return err
+	}
+	buf := make([]byte, 5+len(payload))
+	copy(buf, hdr[:])
+	copy(buf[5:], payload)
+	oob := syscall.UnixRights(fds...)
 	// One sendmsg for the whole frame: ancillary data is delivered
 	// with the first byte the receiver reads, and the receiver reads
 	// the header first.
