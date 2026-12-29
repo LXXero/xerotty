@@ -568,6 +568,12 @@ type tabSub struct {
 	lastGrid [][]protocol.Cell
 	lastCols uint16
 	lastRows uint16
+	// lastGridInFrame is true while lastGrid is also the Grid of a
+	// queued CellFull; such a grid is dropped instead of reused.
+	lastGridInFrame bool
+	// spareGrid is a grid no frame holds, overwritten by the next
+	// publish's snapshot. Only touched on the publish goroutine.
+	spareGrid [][]protocol.Cell
 
 	// lastScrollbackLen is the highest absolute scrollback index we
 	// shipped to this client. When the daemon's scrollback grows
@@ -1698,6 +1704,11 @@ func (c *clientConn) stopAllSubs() {
 	}
 }
 
+// minPublishInterval caps how often one subscription publishes cell
+// frames during a burst of output: about 120 per second, above the
+// refresh rate of the displays the GUI runs on.
+const minPublishInterval = 8 * time.Millisecond
+
 // publishLoop watches a tab's DataCh and emits cell frames whenever
 // the terminal produces new output. First frame for each tab is a
 // CellFull (so the client gets full state); subsequent frames are
@@ -1730,11 +1741,34 @@ func (c *clientConn) publishLoop(t *Tab, sub *tabSub) {
 	// delivered via sub.wake → clearPending — still reaches this
 	// client. The loop ends only on sub.cancel (tab closed / detach).
 	exitedCh := t.Exited
+	lastPublish := time.Now()
 	for {
 		select {
 		case <-sub.cancel:
 			return
 		case <-sub.wake:
+			// Coalesce bursts: a busy program wakes this loop on every
+			// PTY read, often hundreds of times a second, and each
+			// publish converts and compares the whole screen. The first
+			// publish after a quiet spell goes out at once (typing
+			// latency is unchanged); later ones wait out the interval
+			// and then ship everything that arrived meanwhile.
+			if wait := minPublishInterval - time.Since(lastPublish); wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-sub.cancel:
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				// A wake that came in during the wait is covered by the
+				// snapshot about to be taken.
+				select {
+				case <-sub.wake:
+				default:
+				}
+			}
+			lastPublish = time.Now()
 			// Per-sub nudge: PTY output (fanned out from Terminal.OnData
 			// via WakeTabSubscribers), resize repaint, and scrollback
 			// clear all land here. This reaches THIS subscriber
@@ -1858,20 +1892,14 @@ func tabAgeMs(now, ts time.Time) int64 {
 func (c *clientConn) sendCellsAndCursor(t *Tab, sub *tabSub) {
 	// Atomic snapshot under publishMu so we don't smear cells
 	// across a mid-write scroll (the `1, 6573, 3, 4, 5` bug).
-	uvGrid := t.Term.SnapshotViewport()
-	rows := uint16(len(uvGrid))
+	// Written into the spare grid from the previous publish, so a busy
+	// tab doesn't allocate a whole screen per PTY read.
+	grid := t.Term.SnapshotViewportWire(sub.spareGrid)
+	sub.spareGrid = nil
+	rows := uint16(len(grid))
 	var cols uint16
 	if rows > 0 {
-		cols = uint16(len(uvGrid[0]))
-	}
-	grid := make([][]protocol.Cell, rows)
-	for r := uint16(0); r < rows; r++ {
-		row := make([]protocol.Cell, cols)
-		for col := uint16(0); col < cols; col++ {
-			cell := uvGrid[r][col]
-			row[col] = cellFromUV(&cell)
-		}
-		grid[r] = row
+		cols = uint16(len(grid[0]))
 	}
 	cellconv.CapFrameLinks(grid)
 
@@ -1896,21 +1924,28 @@ func (c *clientConn) sendCellsAndCursor(t *Tab, sub *tabSub) {
 			Rows: rows,
 			Grid: grid,
 		}) {
+			sub.retireLastGrid()
 			sub.lastGrid = grid
+			// The queued frame holds this grid until the writer encodes
+			// it, so it must never come back as a spare.
+			sub.lastGridInFrame = true
 			sub.lastCols = cols
 			sub.lastRows = rows
+		} else {
+			sub.spareGrid = grid
 		}
 	} else {
 		diff := computeCellDiff(t.ID, sub.lastGrid, grid)
-		if len(diff.Cells) > 0 {
-			// Only advance lastGrid if the diff was queued — otherwise
-			// the dropped cells fold into the next diff (no desync).
-			if c.trySend(protocol.MsgCellDiff, diff) {
-				sub.lastGrid = grid
-			}
+		// Diff entries are copies of the cells, so grid itself is not
+		// held by the frame and can be reused either way.
+		if len(diff.Cells) > 0 && c.trySend(protocol.MsgCellDiff, diff) {
+			sub.retireLastGrid()
+			sub.lastGrid = grid
+		} else {
+			// Nothing changed (cursor-only escapes), or the diff was
+			// dropped and its cells fold into the next one (no desync).
+			sub.spareGrid = grid
 		}
-		// If nothing changed (rare — usually only happens when an
-		// app emits cursor-only escapes), skip the frame entirely.
 	}
 
 	c.sendCursor(t)
@@ -2120,6 +2155,15 @@ func (c *clientConn) sendNewScrollback(t *Tab, sub *tabSub) {
 		default:
 		}
 	}
+}
+
+// retireLastGrid keeps the outgoing lastGrid as the next spare,
+// unless a queued CellFull still holds it.
+func (sub *tabSub) retireLastGrid() {
+	if sub.lastGrid != nil && !sub.lastGridInFrame {
+		sub.spareGrid = sub.lastGrid
+	}
+	sub.lastGridInFrame = false
 }
 
 // computeCellDiff produces a CellDiff containing only cells that

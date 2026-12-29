@@ -19,6 +19,7 @@ import (
 
 	"github.com/LXXero/xerotty/internal/cellconv"
 	"github.com/LXXero/xerotty/internal/config"
+	"github.com/LXXero/xerotty/internal/protocol"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
@@ -980,6 +981,41 @@ func (t *Terminal) viewportLocked() [][]uv.Cell {
 		out[r] = row
 	}
 	return out
+}
+
+// SnapshotViewportWire is SnapshotViewport converted straight to the
+// wire encoding, written into dst when dst already has the current
+// dimensions. The daemon publishes on every PTY read; copying the
+// grid as uv.Cell and then converting it to a second freshly
+// allocated grid cost about 2.5 MB per publish on a 204x71 tab
+// (500+ MB/s for a busy agent). Pass back a grid the caller no longer
+// shares with a queued frame.
+func (t *Terminal) SnapshotViewportWire(dst [][]protocol.Cell) [][]protocol.Cell {
+	t.publishMu.Lock()
+	defer t.publishMu.Unlock()
+	cols := t.Emu.Width()
+	rows := t.Emu.Height()
+	if len(dst) != rows || (rows > 0 && len(dst[0]) != cols) {
+		backing := make([]protocol.Cell, rows*cols)
+		dst = make([][]protocol.Cell, rows)
+		for r := range dst {
+			dst[r] = backing[r*cols : (r+1)*cols : (r+1)*cols]
+		}
+	}
+	// A nil cell converts as an empty uv.Cell, which is what
+	// viewportLocked's zero value produced before conversion.
+	var empty uv.Cell
+	for r := 0; r < rows; r++ {
+		row := dst[r]
+		for col := 0; col < cols; col++ {
+			c := t.Emu.CellAt(col, r)
+			if c == nil {
+				c = &empty
+			}
+			row[col] = cellconv.FromUV(c)
+		}
+	}
+	return dst
 }
 
 // SnapshotScrollbackRange returns rows [from, to) from the
