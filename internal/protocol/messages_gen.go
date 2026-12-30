@@ -4294,6 +4294,12 @@ func (z *InputBytes) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Bytes")
 				return
 			}
+		case "agent":
+			z.Agent, err = dc.ReadBool()
+			if err != nil {
+				err = msgp.WrapError(err, "Agent")
+				return
+			}
 		default:
 			err = dc.Skip()
 			if err != nil {
@@ -4307,26 +4313,54 @@ func (z *InputBytes) DecodeMsg(dc *msgp.Reader) (err error) {
 
 // EncodeMsg implements msgp.Encodable
 func (z *InputBytes) EncodeMsg(en *msgp.Writer) (err error) {
-	// map header, size 2
-	// write "id"
-	err = en.Append(0x82, 0xa2, 0x69, 0x64)
+	// check for omitted fields
+	zb0001Len := uint32(3)
+	var zb0001Mask uint8 /* 3 bits */
+	_ = zb0001Mask
+	if z.Agent == false {
+		zb0001Len--
+		zb0001Mask |= 0x4
+	}
+	// variable map header, size zb0001Len
+	err = en.Append(0x80 | uint8(zb0001Len))
 	if err != nil {
 		return
 	}
-	err = en.WriteUint32(z.ID)
-	if err != nil {
-		err = msgp.WrapError(err, "ID")
-		return
-	}
-	// write "bytes"
-	err = en.Append(0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
-	if err != nil {
-		return
-	}
-	err = en.WriteBytes(z.Bytes)
-	if err != nil {
-		err = msgp.WrapError(err, "Bytes")
-		return
+
+	// skip if no fields are to be emitted
+	if zb0001Len != 0 {
+		// write "id"
+		err = en.Append(0xa2, 0x69, 0x64)
+		if err != nil {
+			return
+		}
+		err = en.WriteUint32(z.ID)
+		if err != nil {
+			err = msgp.WrapError(err, "ID")
+			return
+		}
+		// write "bytes"
+		err = en.Append(0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
+		if err != nil {
+			return
+		}
+		err = en.WriteBytes(z.Bytes)
+		if err != nil {
+			err = msgp.WrapError(err, "Bytes")
+			return
+		}
+		if (zb0001Mask & 0x4) == 0 { // if not omitted
+			// write "agent"
+			err = en.Append(0xa5, 0x61, 0x67, 0x65, 0x6e, 0x74)
+			if err != nil {
+				return
+			}
+			err = en.WriteBool(z.Agent)
+			if err != nil {
+				err = msgp.WrapError(err, "Agent")
+				return
+			}
+		}
 	}
 	return
 }
@@ -4334,13 +4368,31 @@ func (z *InputBytes) EncodeMsg(en *msgp.Writer) (err error) {
 // MarshalMsg implements msgp.Marshaler
 func (z *InputBytes) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 2
-	// string "id"
-	o = append(o, 0x82, 0xa2, 0x69, 0x64)
-	o = msgp.AppendUint32(o, z.ID)
-	// string "bytes"
-	o = append(o, 0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
-	o = msgp.AppendBytes(o, z.Bytes)
+	// check for omitted fields
+	zb0001Len := uint32(3)
+	var zb0001Mask uint8 /* 3 bits */
+	_ = zb0001Mask
+	if z.Agent == false {
+		zb0001Len--
+		zb0001Mask |= 0x4
+	}
+	// variable map header, size zb0001Len
+	o = append(o, 0x80|uint8(zb0001Len))
+
+	// skip if no fields are to be emitted
+	if zb0001Len != 0 {
+		// string "id"
+		o = append(o, 0xa2, 0x69, 0x64)
+		o = msgp.AppendUint32(o, z.ID)
+		// string "bytes"
+		o = append(o, 0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
+		o = msgp.AppendBytes(o, z.Bytes)
+		if (zb0001Mask & 0x4) == 0 { // if not omitted
+			// string "agent"
+			o = append(o, 0xa5, 0x61, 0x67, 0x65, 0x6e, 0x74)
+			o = msgp.AppendBool(o, z.Agent)
+		}
+	}
 	return
 }
 
@@ -4374,6 +4426,12 @@ func (z *InputBytes) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Bytes")
 				return
 			}
+		case "agent":
+			z.Agent, bts, err = msgp.ReadBoolBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Agent")
+				return
+			}
 		default:
 			bts, err = msgp.Skip(bts)
 			if err != nil {
@@ -4388,7 +4446,7 @@ func (z *InputBytes) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *InputBytes) Msgsize() (s int) {
-	s = 1 + 3 + msgp.Uint32Size + 6 + msgp.BytesPrefixSize + len(z.Bytes)
+	s = 1 + 3 + msgp.Uint32Size + 6 + msgp.BytesPrefixSize + len(z.Bytes) + 6 + msgp.BoolSize
 	return
 }
 
@@ -4906,6 +4964,12 @@ func (z *InputPaste) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Bytes")
 				return
 			}
+		case "agent":
+			z.Agent, err = dc.ReadBool()
+			if err != nil {
+				err = msgp.WrapError(err, "Agent")
+				return
+			}
 		default:
 			err = dc.Skip()
 			if err != nil {
@@ -4919,26 +4983,54 @@ func (z *InputPaste) DecodeMsg(dc *msgp.Reader) (err error) {
 
 // EncodeMsg implements msgp.Encodable
 func (z *InputPaste) EncodeMsg(en *msgp.Writer) (err error) {
-	// map header, size 2
-	// write "id"
-	err = en.Append(0x82, 0xa2, 0x69, 0x64)
+	// check for omitted fields
+	zb0001Len := uint32(3)
+	var zb0001Mask uint8 /* 3 bits */
+	_ = zb0001Mask
+	if z.Agent == false {
+		zb0001Len--
+		zb0001Mask |= 0x4
+	}
+	// variable map header, size zb0001Len
+	err = en.Append(0x80 | uint8(zb0001Len))
 	if err != nil {
 		return
 	}
-	err = en.WriteUint32(z.ID)
-	if err != nil {
-		err = msgp.WrapError(err, "ID")
-		return
-	}
-	// write "bytes"
-	err = en.Append(0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
-	if err != nil {
-		return
-	}
-	err = en.WriteBytes(z.Bytes)
-	if err != nil {
-		err = msgp.WrapError(err, "Bytes")
-		return
+
+	// skip if no fields are to be emitted
+	if zb0001Len != 0 {
+		// write "id"
+		err = en.Append(0xa2, 0x69, 0x64)
+		if err != nil {
+			return
+		}
+		err = en.WriteUint32(z.ID)
+		if err != nil {
+			err = msgp.WrapError(err, "ID")
+			return
+		}
+		// write "bytes"
+		err = en.Append(0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
+		if err != nil {
+			return
+		}
+		err = en.WriteBytes(z.Bytes)
+		if err != nil {
+			err = msgp.WrapError(err, "Bytes")
+			return
+		}
+		if (zb0001Mask & 0x4) == 0 { // if not omitted
+			// write "agent"
+			err = en.Append(0xa5, 0x61, 0x67, 0x65, 0x6e, 0x74)
+			if err != nil {
+				return
+			}
+			err = en.WriteBool(z.Agent)
+			if err != nil {
+				err = msgp.WrapError(err, "Agent")
+				return
+			}
+		}
 	}
 	return
 }
@@ -4946,13 +5038,31 @@ func (z *InputPaste) EncodeMsg(en *msgp.Writer) (err error) {
 // MarshalMsg implements msgp.Marshaler
 func (z *InputPaste) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
-	// map header, size 2
-	// string "id"
-	o = append(o, 0x82, 0xa2, 0x69, 0x64)
-	o = msgp.AppendUint32(o, z.ID)
-	// string "bytes"
-	o = append(o, 0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
-	o = msgp.AppendBytes(o, z.Bytes)
+	// check for omitted fields
+	zb0001Len := uint32(3)
+	var zb0001Mask uint8 /* 3 bits */
+	_ = zb0001Mask
+	if z.Agent == false {
+		zb0001Len--
+		zb0001Mask |= 0x4
+	}
+	// variable map header, size zb0001Len
+	o = append(o, 0x80|uint8(zb0001Len))
+
+	// skip if no fields are to be emitted
+	if zb0001Len != 0 {
+		// string "id"
+		o = append(o, 0xa2, 0x69, 0x64)
+		o = msgp.AppendUint32(o, z.ID)
+		// string "bytes"
+		o = append(o, 0xa5, 0x62, 0x79, 0x74, 0x65, 0x73)
+		o = msgp.AppendBytes(o, z.Bytes)
+		if (zb0001Mask & 0x4) == 0 { // if not omitted
+			// string "agent"
+			o = append(o, 0xa5, 0x61, 0x67, 0x65, 0x6e, 0x74)
+			o = msgp.AppendBool(o, z.Agent)
+		}
+	}
 	return
 }
 
@@ -4986,6 +5096,12 @@ func (z *InputPaste) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Bytes")
 				return
 			}
+		case "agent":
+			z.Agent, bts, err = msgp.ReadBoolBytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Agent")
+				return
+			}
 		default:
 			bts, err = msgp.Skip(bts)
 			if err != nil {
@@ -5000,7 +5116,7 @@ func (z *InputPaste) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *InputPaste) Msgsize() (s int) {
-	s = 1 + 3 + msgp.Uint32Size + 6 + msgp.BytesPrefixSize + len(z.Bytes)
+	s = 1 + 3 + msgp.Uint32Size + 6 + msgp.BytesPrefixSize + len(z.Bytes) + 6 + msgp.BoolSize
 	return
 }
 

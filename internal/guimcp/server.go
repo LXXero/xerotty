@@ -544,7 +544,7 @@ func (s *Server) sendInput(id json.RawMessage, params json.RawMessage) *rpcRespo
 	if !ok {
 		return rpcErrResp(id, -32004, "tab not found: "+p.TabID)
 	}
-	if _, err := src.Write([]byte(p.Bytes)); err != nil {
+	if _, err := src.AgentWrite([]byte(p.Bytes)); err != nil {
 		return rpcErrResp(id, -32000, "write: "+err.Error())
 	}
 	return okResp(id, map[string]bool{"ok": true})
@@ -573,7 +573,7 @@ func (s *Server) sendKeys(id json.RawMessage, params json.RawMessage) *rpcRespon
 	if len(buf) == 0 {
 		return rpcErrResp(id, -32602, "nothing to send: pass text and/or keys")
 	}
-	if _, err := src.Write(buf); err != nil {
+	if _, err := src.AgentWrite(buf); err != nil {
 		return rpcErrResp(id, -32000, "write: "+err.Error())
 	}
 	return okResp(id, map[string]bool{"ok": true})
@@ -591,7 +591,7 @@ func (s *Server) sendPaste(id json.RawMessage, params json.RawMessage) *rpcRespo
 	if !ok {
 		return rpcErrResp(id, -32004, "tab not found: "+p.TabID)
 	}
-	src.Paste(p.Text)
+	src.AgentPaste(p.Text)
 	return okResp(id, map[string]bool{"ok": true})
 }
 

@@ -773,13 +773,13 @@ func (c *clientConn) dispatch(t protocol.MsgType, body []byte) error {
 		if _, err := msg.UnmarshalMsg(body); err != nil {
 			return err
 		}
-		return c.enqueueInput(msg.ID, msg.Bytes, false)
+		return c.enqueueInput(msg.ID, msg.Bytes, false, msg.Agent)
 	case protocol.MsgInputPaste:
 		var msg protocol.InputPaste
 		if _, err := msg.UnmarshalMsg(body); err != nil {
 			return err
 		}
-		return c.handlePaste(msg.ID, msg.Bytes)
+		return c.handlePaste(msg.ID, msg.Bytes, msg.Agent)
 	case protocol.MsgInputImage:
 		var msg protocol.InputImage
 		if _, err := msg.UnmarshalMsg(body); err != nil {
@@ -1219,7 +1219,9 @@ func (c *clientConn) handleInput(id uint32, b []byte) error {
 // enqueueInput resolves and records the input target on the read loop,
 // then hands the copied payload to the per-connection FIFO. Only that
 // worker calls the potentially blocking PTY write methods.
-func (c *clientConn) enqueueInput(id uint32, b []byte, paste bool) error {
+//
+// agent input (protocol.InputBytes.Agent) never claims the tab's size.
+func (c *clientConn) enqueueInput(id uint32, b []byte, paste, agent bool) error {
 	if c.session == nil {
 		return nil
 	}
@@ -1228,7 +1230,7 @@ func (c *clientConn) enqueueInput(id uint32, b []byte, paste bool) error {
 		return nil
 	}
 	mouse := !paste && looksLikeMouseInput(b)
-	if len(b) > 0 && !mouse {
+	if len(b) > 0 && !mouse && !agent {
 		c.noteSizeActivity(id)
 	}
 	// Mouse input from an app that stopped reading must not close the
@@ -1412,8 +1414,8 @@ func (c *clientConn) noteSizeActivity(tabID uint32) {
 // enabled DECSET 2004 (bracketed paste). This is why InputPaste is
 // a separate message type from InputBytes — only the daemon knows
 // whether the tab is in bracketed-paste mode at this moment.
-func (c *clientConn) handlePaste(id uint32, b []byte) error {
-	return c.enqueueInput(id, b, true)
+func (c *clientConn) handlePaste(id uint32, b []byte, agent bool) error {
+	return c.enqueueInput(id, b, true, agent)
 }
 
 // handleImagePaste writes the image bytes to a daemon-side temp file

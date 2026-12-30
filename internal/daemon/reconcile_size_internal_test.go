@@ -182,6 +182,15 @@ func TestSizeOwnershipFollowsInput(t *testing.T) {
 	}
 	wantSize(200, 50)
 
+	// An agent typing or pasting through B's GUI MCP server must NOT
+	// claim: the person is working on A. (No input worker runs here,
+	// so the enqueue itself reports a full queue; only the claim is
+	// under test.)
+	_ = cB.enqueueInput(tab.ID, []byte("ls\r"), false, true)
+	wantSize(200, 50)
+	_ = cB.handlePaste(tab.ID, []byte("echo hi"), true)
+	wantSize(200, 50)
+
 	// A MOUSE report from B must NOT claim (not a keystroke) — grid
 	// stays A's. SGR mouse: ESC [ < 0 ; 5 ; 5 M.
 	if err := cB.handleInput(tab.ID, []byte("\x1b[<0;5;5M")); err != nil {

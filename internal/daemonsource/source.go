@@ -578,6 +578,28 @@ func (s *Source) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// AgentWrite is Write for input an AI agent sends through the GUI's
+// MCP server. The daemon does not treat it as this GUI's user being
+// active, so it never resizes the tab to this window while someone
+// works in it from another machine.
+func (s *Source) AgentWrite(p []byte) (int, error) {
+	if s.closed.Load() || s.reconnecting.Load() {
+		return len(p), nil
+	}
+	if err := s.hub.client().SendAgentInput(s.tabID, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// AgentPaste is Paste for an AI agent; see AgentWrite.
+func (s *Source) AgentPaste(text string) {
+	if s.closed.Load() || s.reconnecting.Load() {
+		return
+	}
+	_ = s.hub.client().SendAgentPaste(s.tabID, []byte(text))
+}
+
 func (s *Source) Paste(text string) {
 	if s.closed.Load() || s.reconnecting.Load() {
 		return

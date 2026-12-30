@@ -405,6 +405,13 @@ type Resize struct {
 type InputBytes struct {
 	ID    uint32 `msg:"id"`
 	Bytes []byte `msg:"bytes"`
+	// Agent marks input an AI agent sent through the GUI's MCP server
+	// rather than the person at that GUI. It does not claim the tab's
+	// size for the sending client (see the daemon's noteSizeActivity):
+	// an agent typing into a tab someone is using from another machine
+	// must not resize it to the GUI the agent happens to go through.
+	// Older daemons skip the unknown field and claim as before.
+	Agent bool `msg:"agent,omitempty"`
 }
 
 // InputPaste carries pasted text — same destination as InputBytes
@@ -414,6 +421,7 @@ type InputBytes struct {
 type InputPaste struct {
 	ID    uint32 `msg:"id"`
 	Bytes []byte `msg:"bytes"`
+	Agent bool   `msg:"agent,omitempty"` // see InputBytes.Agent
 }
 
 // InputImage carries a pasted image blob — bytes are the raw image

@@ -625,6 +625,21 @@ func (c *Client) SendInput(id uint32, b []byte) error {
 	})
 }
 
+// SendAgentInput is SendInput for input an AI agent sent through the
+// GUI's MCP server: the daemon does not let it claim the tab's size.
+func (c *Client) SendAgentInput(id uint32, b []byte) error {
+	return c.send(protocol.MsgInputBytes, &protocol.InputBytes{
+		ID: id, Bytes: b, Agent: true,
+	})
+}
+
+// SendAgentPaste is SendPaste for an AI agent; see SendAgentInput.
+func (c *Client) SendAgentPaste(id uint32, b []byte) error {
+	return c.send(protocol.MsgInputPaste, &protocol.InputPaste{
+		ID: id, Bytes: b, Agent: true,
+	})
+}
+
 // SendPaste sends a paste payload to a tab.
 func (c *Client) SendPaste(id uint32, b []byte) error {
 	return c.send(protocol.MsgInputPaste, &protocol.InputPaste{
