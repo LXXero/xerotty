@@ -67,7 +67,14 @@ func (t *Terminal) WriteChecked(cancel <-chan struct{}, inputSeq, screenSeq uint
 	select {
 	case <-cancel:
 		return false, 0, ErrWriteCancelled
+	default:
+	}
+	// Never wait: a stalled write can hold the slot for as long as the
+	// program is stopped, long after the caller gave up.
+	select {
 	case slot <- struct{}{}:
+	default:
+		return false, 0, nil
 	}
 	// publishMu: output already in the emulator must be counted.
 	t.publishMu.Lock()

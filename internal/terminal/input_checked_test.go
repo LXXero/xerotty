@@ -173,3 +173,32 @@ func TestWriteCheckedRefusesBetweenChunks(t *testing.T) {
 		t.Fatalf("after the write: WriteChecked = %v, %v; want true, nil", written, err)
 	}
 }
+
+// A held write slot refuses at once: waiting would let the write happen
+// after the caller stopped waiting for it.
+func TestWriteCheckedRefusesABusySlot(t *testing.T) {
+	term := newCatTerminal(t)
+	s := term.Screen()
+	slot := term.writeSlot()
+	slot <- struct{}{}
+	defer func() { <-slot }()
+	result := make(chan error, 1)
+	go func() {
+		written, _, err := term.WriteChecked(nil, s.InputSeq, s.ScreenSeq, []byte("report"))
+		if written {
+			err = errors.New("wrote without the slot")
+		}
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("WriteChecked waited for the slot")
+	}
+	if term.InputSeq() != s.InputSeq {
+		t.Error("a refused write was counted as input")
+	}
+}

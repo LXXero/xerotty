@@ -195,8 +195,8 @@ send_paste {"tab_id": "local:1", "text": "hello", "if_input_seq": 17987364000000
 send_input {"tab_id": "local:1", "bytes": "\r", "if_input_seq": 1798736400000008, "if_screen_seq": 1798736400000043}
 ```
 
-The daemon compares and writes in one step. If either counter moved it
-writes nothing and the reply is `{"written": false}`; otherwise it is
+The daemon compares and writes in one step. If either counter moved, or
+another input write is unfinished, it writes nothing and the reply is `{"written": false}`; otherwise it is
 `{"written": true, "input_seq": n}`, and a later `get_screen` with an
 `input_seq` other than `n` means someone else has written too. A key
 already counted may not be on the screen yet, so also check

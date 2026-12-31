@@ -77,6 +77,8 @@ type inputFrame struct {
 	// checked, when set, makes this a conditional write that is
 	// answered (see checked_input.go).
 	checked *protocol.InputChecked
+	// received is when a conditional write arrived.
+	received time.Time
 }
 
 // outQueueCap bounds the per-conn ordered send queue. Large enough to

@@ -9,6 +9,11 @@ import (
 	"github.com/LXXero/xerotty/internal/terminal"
 )
 
+// checkedQueueMax is the longest a conditional write may wait behind
+// this connection's earlier input. It is under the client's 3 s wait,
+// so a write the caller has given up on is refused, not made late.
+const checkedQueueMax = 2 * time.Second
+
 // tabByID returns the attached session's tab, or nil.
 func (c *clientConn) tabByID(id uint32) *Tab {
 	if c.session == nil {
@@ -50,7 +55,7 @@ func (c *clientConn) handleInputChecked(msg *protocol.InputChecked) {
 	case len(msg.Bytes) == 0:
 		err = errors.New("nothing to write")
 	default:
-		err = c.enqueueFrame(inputFrame{tab: t, bytes: msg.Bytes, paste: msg.Paste, checked: msg})
+		err = c.enqueueFrame(inputFrame{tab: t, bytes: msg.Bytes, paste: msg.Paste, checked: msg, received: time.Now()})
 	}
 	if err != nil {
 		c.replyChecked(&protocol.InputCheckedReply{ReqID: msg.ReqID, Error: err.Error()})
@@ -61,7 +66,14 @@ func (c *clientConn) handleInputChecked(msg *protocol.InputChecked) {
 // answers it. A cancelled write has no client left to answer.
 func (c *clientConn) writeChecked(frame inputFrame, data []byte) error {
 	msg := frame.checked
-	written, seq, err := frame.tab.Term.WriteChecked(c.inputStop, msg.InputSeq, msg.ScreenSeq, data)
+	var (
+		written bool
+		seq     uint64
+		err     error
+	)
+	if time.Since(frame.received) <= checkedQueueMax {
+		written, seq, err = frame.tab.Term.WriteChecked(c.inputStop, msg.InputSeq, msg.ScreenSeq, data)
+	}
 	if errors.Is(err, terminal.ErrWriteCancelled) {
 		return err
 	}
