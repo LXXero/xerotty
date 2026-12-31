@@ -209,6 +209,38 @@ writes to a program that redraws constantly will often be refused; read
 again and retry. The per-daemon socket has neither the counters nor the
 conditions.
 
+Two more conditions make sure the write reaches the tab and program it
+was meant for. `if_label` and `if_foreground` take the `label` and
+`foreground` of the tab's `list_tabs` entry, unchanged (a remote tab's
+label includes its `host: ` prefix), and both need both counters:
+
+```json
+send_input {"tab_id": "kh:3", "bytes": "\r", "if_input_seq": 1798736400000008, "if_screen_seq": 1798736400000043, "if_label": "kh: build", "if_foreground": "claude"}
+```
+
+- `get_screen` reports `checked_target`, `if_label` and `if_foreground`
+  as `true` when the tab's daemon can compare them. They are missing
+  for an older daemon, and there a write with either condition is an
+  error that sends nothing; checked writes with only the counters still
+  work. Hosts are upgraded one by one, so this differs between tabs.
+- The daemon compares its own current name, title and foreground
+  process in the same step as the counters, not what the GUI last
+  mirrored. No rename or title change can complete between that
+  comparison and the write. A mismatch, including a wrong or missing
+  host prefix, is `{"written": false}`. The GUI's list can lag by up to
+  a second after a change; read it again and retry.
+- The foreground process is the kernel's, and nothing here can stop a
+  program from starting or exiting. The daemon reads it last, but a
+  change in the instant between that read and the write is not caught.
+  A foreground the daemon can't read (`""`) never matches.
+- Passing any `if_*` argument makes the write conditional. A missing
+  counter, a `null` or a wrong type is an error that writes nothing.
+
+An unnamed tab's label is its program's title. When a program exits
+back to a shell, the daemon drops the title it left, so the label
+becomes the shell's name in `list_tabs`, on the tab bar and in this
+comparison alike.
+
 `tools/list` is always the authoritative catalog — descriptions and
 schemas come back in the listing.
 

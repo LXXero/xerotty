@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/LXXero/xerotty/internal/protocol"
@@ -14,6 +15,19 @@ const MaxCheckedWrite = inputWriteChunk
 // ErrCheckedWriteTooLarge is returned by WriteChecked for a payload
 // over MaxCheckedWrite. Nothing is written.
 var ErrCheckedWriteTooLarge = errors.New("terminal: checked write is larger than 16 KiB")
+
+// targetHoldMax is the longest a checked write keeps its target held
+// once its write(2) has been issued. A program that has stopped
+// reading can block that write for ever, and the PTY reader may be
+// waiting to change the title; by then the write is under way, so
+// letting the change through no longer puts it before the write.
+const targetHoldMax = 100 * time.Millisecond
+
+// Target compares the caller's own conditions on the tab and, when
+// they hold, keeps them from changing until release is called. It runs
+// with publishMu held, so it must not take it. release is called once,
+// possibly from another goroutine.
+type Target func() (release func(), ok bool)
 
 // Screen is the visible grid with the counters that date it.
 type Screen struct {
@@ -60,6 +74,12 @@ func (t *Terminal) Screen() Screen {
 // seq is the input counter after this write: any other value read
 // later means someone else has written too.
 func (t *Terminal) WriteChecked(cancel <-chan struct{}, inputSeq, screenSeq uint64, p []byte) (written bool, seq uint64, err error) {
+	return t.WriteCheckedTarget(cancel, inputSeq, screenSeq, nil, p)
+}
+
+// WriteCheckedTarget is WriteChecked with the caller's target compared
+// in the same step, last before the write. nil means counters only.
+func (t *Terminal) WriteCheckedTarget(cancel <-chan struct{}, inputSeq, screenSeq uint64, target Target, p []byte) (written bool, seq uint64, err error) {
 	if len(p) > MaxCheckedWrite {
 		return false, 0, ErrCheckedWriteTooLarge
 	}
@@ -78,8 +98,19 @@ func (t *Terminal) WriteChecked(cancel <-chan struct{}, inputSeq, screenSeq uint
 	}
 	// publishMu: output already in the emulator must be counted.
 	t.publishMu.Lock()
-	same := t.inputPending.Load() == 0 && t.ScreenSeq() == screenSeq &&
-		t.inputSeq.CompareAndSwap(inputSeq-t.seqBase, inputSeq-t.seqBase+1)
+	release := func() {}
+	same := t.inputPending.Load() == 0 && t.ScreenSeq() == screenSeq && t.InputSeq() == inputSeq
+	if same && target != nil {
+		var held func()
+		if held, same = target(); same {
+			release = sync.OnceFunc(held)
+		}
+	}
+	// The swap also catches a key counted while target ran.
+	if same && !t.inputSeq.CompareAndSwap(inputSeq-t.seqBase, inputSeq-t.seqBase+1) {
+		release()
+		same = false
+	}
 	if same {
 		// Before Unlock, so Screen never pairs this count with an older time.
 		t.lastInputAt.Store(time.Now().UnixNano())
@@ -92,7 +123,12 @@ func (t *Terminal) WriteChecked(cancel <-chan struct{}, inputSeq, screenSeq uint
 	buf := append([]byte(nil), p...)
 	done := make(chan error, 1)
 	go func() {
+		// Released here and not by the caller, which can be cancelled
+		// before this goroutine reaches the write.
+		held := time.AfterFunc(targetHoldMax, release)
 		_, werr := t.ptmx.Write(buf)
+		held.Stop()
+		release()
 		<-slot
 		done <- werr
 	}()

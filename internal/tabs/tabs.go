@@ -123,6 +123,27 @@ func Label(host, name, title, foreground string) string {
 	return withHost(host, pickTitle(StripStatusGlyphs(title), foreground))
 }
 
+// TrimHost removes the prefix Label puts on a remote tab's label.
+// false when label doesn't start with host's prefix. host "" (a local
+// tab) has none, so the label comes back unchanged.
+func TrimHost(host, label string) (string, bool) {
+	return strings.CutPrefix(label, withHost(host, ""))
+}
+
+// StaleTitle reports whether the program title was left behind by an
+// app that has exited: the foreground went from an app (prev) back to
+// a SHELL (now). An OSC title belongs to the process that set it, and a
+// shell with no title precmd never overrides e.g. vim's "Thanks for
+// flying Vim!", which would otherwise stick forever. Gated on app→shell
+// specifically: don't clear a shell's own title on the first poll
+// (prev ""), and don't clobber an app's fresh title when ENTERING it.
+//
+// Whoever owns the title applies this: the daemon for its tabs, Tab
+// for in-process ones and for daemons too old to do it.
+func StaleTitle(prev, now string) bool {
+	return prev != "" && !isShellProcess(prev) && isShellProcess(now)
+}
+
 // StripStatusGlyphs removes leading status symbols (✳ ◐ ⠂ ● · and the
 // like: Unicode "other symbol" runes plus middle dot and bullet) and
 // the spaces around them from a title. A title that is only glyphs
@@ -193,6 +214,10 @@ func (t *Tab) SetName(n string) {
 // means renames from OTHER clients show up with no sync plumbing.
 type namer interface{ Name() string }
 
+// staleTitleDropper is implemented by daemon-backed sources: whether
+// the connected daemon applies StaleTitle itself.
+type staleTitleDropper interface{ DropsStaleTitle() bool }
+
 // AssignedName resolves the tab's label: the daemon-authoritative
 // name for daemon-backed tabs, the local name for pty tabs. "" when
 // unnamed.
@@ -248,16 +273,12 @@ func (t *Tab) titleBase() string {
 func (t *Tab) refreshForeground() {
 	if time.Since(t.foregroundAt) > foregroundCacheTTL && t.Terminal != nil {
 		fg := t.Terminal.ForegroundProcessName()
-		// An OSC title belongs to the process that set it. When the
-		// foreground goes from an app back to a SHELL, that app's
-		// title is stale — e.g. vim's "Thanks for flying Vim!"
-		// farewell, which a shell with no title precmd never
-		// overrides, so it'd otherwise stick forever. Drop it so the
-		// title falls back to the live foreground name. Gated on
-		// app→shell specifically: don't clear a shell's own title on
-		// the first poll, and don't clobber an app's fresh title when
-		// ENTERING it (shell→app).
-		if t.foregroundCache != "" && !isShellProcess(t.foregroundCache) && isShellProcess(fg) {
+		// A daemon that applies the rule itself has already sent the
+		// result. Applying it again here, on a mirror that lags, could
+		// drop the title the shell set since and leave the tab bar
+		// disagreeing with the label the daemon compares.
+		d, ok := t.Terminal.(staleTitleDropper)
+		if !(ok && d.DropsStaleTitle()) && StaleTitle(t.foregroundCache, fg) {
 			t.SetTitle("")
 		}
 		t.foregroundCache = fg

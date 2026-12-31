@@ -202,3 +202,68 @@ func TestWriteCheckedRefusesABusySlot(t *testing.T) {
 		t.Error("a refused write was counted as input")
 	}
 }
+
+// The target is compared only when the counters match, a refusal by it
+// is not counted as input, and it is released once per write.
+func TestWriteCheckedTarget(t *testing.T) {
+	term := newCatTerminal(t)
+	s := term.Screen()
+	compared, released := 0, make(chan struct{}, 4)
+	target := func(ok bool) Target {
+		return func() (func(), bool) {
+			compared++
+			return func() { released <- struct{}{} }, ok
+		}
+	}
+	if written, _, err := term.WriteCheckedTarget(nil, s.InputSeq+1, s.ScreenSeq, target(true), []byte("report")); written || err != nil || compared != 0 {
+		t.Fatalf("moved counter: %v, %v, compared %d times; want false, nil, 0", written, err, compared)
+	}
+	if written, _, err := term.WriteCheckedTarget(nil, s.InputSeq, s.ScreenSeq, target(false), []byte("report")); written || err != nil || compared != 1 {
+		t.Fatalf("other target: %v, %v, compared %d times; want false, nil, 1", written, err, compared)
+	}
+	if term.InputSeq() != s.InputSeq || len(released) != 0 {
+		t.Fatal("a refused write was counted as input, or released a target it doesn't hold")
+	}
+	if written, seq, err := term.WriteCheckedTarget(nil, s.InputSeq, s.ScreenSeq, target(true), []byte("report")); !written || seq != s.InputSeq+1 || err != nil {
+		t.Fatalf("matching target: %v, %d, %v; want true, %d, nil", written, seq, err, s.InputSeq+1)
+	}
+	waitScreen(t, term, "report")
+	if len(released) != 1 {
+		t.Errorf("released %d times, want once", len(released))
+	}
+}
+
+// A program that has stopped reading blocks the write for ever. The
+// target must not stay held with it: the PTY reader may need it.
+func TestWriteCheckedTargetReleasesAStalledWrite(t *testing.T) {
+	cfg := config.Default()
+	term, err := NewWithCmd(&cfg, 80, 24, "", &LaunchCmd{Argv: []string{"sh", "-c", "stty raw -echo; echo ready; exec sleep 60"}})
+	if err != nil {
+		t.Skipf("PTY unavailable: %v", err)
+	}
+	t.Cleanup(term.Close)
+	waitScreen(t, term, "ready")
+	for i := 0; i < 64; i++ {
+		s := term.Screen()
+		released, finished, cancel := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(finished)
+			_, _, _ = term.WriteCheckedTarget(cancel, s.InputSeq, s.ScreenSeq,
+				func() (func(), bool) { return func() { close(released) }, true }, make([]byte, MaxCheckedWrite))
+		}()
+		select {
+		case <-released:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the target is still held")
+		}
+		select {
+		case <-finished:
+			continue
+		case <-time.After(200 * time.Millisecond):
+			close(cancel)
+			<-finished
+			return // stalled, and released
+		}
+	}
+	t.Fatal("no write ever stalled")
+}

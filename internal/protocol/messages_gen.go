@@ -4580,6 +4580,42 @@ func (z *InputChecked) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "ScreenSeq")
 				return
 			}
+		case "label":
+			if dc.IsNil() {
+				err = dc.ReadNil()
+				if err != nil {
+					err = msgp.WrapError(err, "Label")
+					return
+				}
+				z.Label = nil
+			} else {
+				if z.Label == nil {
+					z.Label = new(string)
+				}
+				*z.Label, err = dc.ReadString()
+				if err != nil {
+					err = msgp.WrapError(err, "Label")
+					return
+				}
+			}
+		case "foreground":
+			if dc.IsNil() {
+				err = dc.ReadNil()
+				if err != nil {
+					err = msgp.WrapError(err, "Foreground")
+					return
+				}
+				z.Foreground = nil
+			} else {
+				if z.Foreground == nil {
+					z.Foreground = new(string)
+				}
+				*z.Foreground, err = dc.ReadString()
+				if err != nil {
+					err = msgp.WrapError(err, "Foreground")
+					return
+				}
+			}
 		default:
 			err = dc.Skip()
 			if err != nil {
@@ -4594,12 +4630,20 @@ func (z *InputChecked) DecodeMsg(dc *msgp.Reader) (err error) {
 // EncodeMsg implements msgp.Encodable
 func (z *InputChecked) EncodeMsg(en *msgp.Writer) (err error) {
 	// check for omitted fields
-	zb0001Len := uint32(6)
-	var zb0001Mask uint8 /* 6 bits */
+	zb0001Len := uint32(8)
+	var zb0001Mask uint8 /* 8 bits */
 	_ = zb0001Mask
 	if z.Paste == false {
 		zb0001Len--
 		zb0001Mask |= 0x8
+	}
+	if z.Label == nil {
+		zb0001Len--
+		zb0001Mask |= 0x40
+	}
+	if z.Foreground == nil {
+		zb0001Len--
+		zb0001Mask |= 0x80
 	}
 	// variable map header, size zb0001Len
 	err = en.Append(0x80 | uint8(zb0001Len))
@@ -4671,6 +4715,44 @@ func (z *InputChecked) EncodeMsg(en *msgp.Writer) (err error) {
 			err = msgp.WrapError(err, "ScreenSeq")
 			return
 		}
+		if (zb0001Mask & 0x40) == 0 { // if not omitted
+			// write "label"
+			err = en.Append(0xa5, 0x6c, 0x61, 0x62, 0x65, 0x6c)
+			if err != nil {
+				return
+			}
+			if z.Label == nil {
+				err = en.WriteNil()
+				if err != nil {
+					return
+				}
+			} else {
+				err = en.WriteString(*z.Label)
+				if err != nil {
+					err = msgp.WrapError(err, "Label")
+					return
+				}
+			}
+		}
+		if (zb0001Mask & 0x80) == 0 { // if not omitted
+			// write "foreground"
+			err = en.Append(0xaa, 0x66, 0x6f, 0x72, 0x65, 0x67, 0x72, 0x6f, 0x75, 0x6e, 0x64)
+			if err != nil {
+				return
+			}
+			if z.Foreground == nil {
+				err = en.WriteNil()
+				if err != nil {
+					return
+				}
+			} else {
+				err = en.WriteString(*z.Foreground)
+				if err != nil {
+					err = msgp.WrapError(err, "Foreground")
+					return
+				}
+			}
+		}
 	}
 	return
 }
@@ -4679,12 +4761,20 @@ func (z *InputChecked) EncodeMsg(en *msgp.Writer) (err error) {
 func (z *InputChecked) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
 	// check for omitted fields
-	zb0001Len := uint32(6)
-	var zb0001Mask uint8 /* 6 bits */
+	zb0001Len := uint32(8)
+	var zb0001Mask uint8 /* 8 bits */
 	_ = zb0001Mask
 	if z.Paste == false {
 		zb0001Len--
 		zb0001Mask |= 0x8
+	}
+	if z.Label == nil {
+		zb0001Len--
+		zb0001Mask |= 0x40
+	}
+	if z.Foreground == nil {
+		zb0001Len--
+		zb0001Mask |= 0x80
 	}
 	// variable map header, size zb0001Len
 	o = append(o, 0x80|uint8(zb0001Len))
@@ -4711,6 +4801,24 @@ func (z *InputChecked) MarshalMsg(b []byte) (o []byte, err error) {
 		// string "screen_seq"
 		o = append(o, 0xaa, 0x73, 0x63, 0x72, 0x65, 0x65, 0x6e, 0x5f, 0x73, 0x65, 0x71)
 		o = msgp.AppendUint64(o, z.ScreenSeq)
+		if (zb0001Mask & 0x40) == 0 { // if not omitted
+			// string "label"
+			o = append(o, 0xa5, 0x6c, 0x61, 0x62, 0x65, 0x6c)
+			if z.Label == nil {
+				o = msgp.AppendNil(o)
+			} else {
+				o = msgp.AppendString(o, *z.Label)
+			}
+		}
+		if (zb0001Mask & 0x80) == 0 { // if not omitted
+			// string "foreground"
+			o = append(o, 0xaa, 0x66, 0x6f, 0x72, 0x65, 0x67, 0x72, 0x6f, 0x75, 0x6e, 0x64)
+			if z.Foreground == nil {
+				o = msgp.AppendNil(o)
+			} else {
+				o = msgp.AppendString(o, *z.Foreground)
+			}
+		}
 	}
 	return
 }
@@ -4769,6 +4877,40 @@ func (z *InputChecked) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "ScreenSeq")
 				return
 			}
+		case "label":
+			if msgp.IsNil(bts) {
+				bts, err = msgp.ReadNilBytes(bts)
+				if err != nil {
+					return
+				}
+				z.Label = nil
+			} else {
+				if z.Label == nil {
+					z.Label = new(string)
+				}
+				*z.Label, bts, err = msgp.ReadStringBytes(bts)
+				if err != nil {
+					err = msgp.WrapError(err, "Label")
+					return
+				}
+			}
+		case "foreground":
+			if msgp.IsNil(bts) {
+				bts, err = msgp.ReadNilBytes(bts)
+				if err != nil {
+					return
+				}
+				z.Foreground = nil
+			} else {
+				if z.Foreground == nil {
+					z.Foreground = new(string)
+				}
+				*z.Foreground, bts, err = msgp.ReadStringBytes(bts)
+				if err != nil {
+					err = msgp.WrapError(err, "Foreground")
+					return
+				}
+			}
 		default:
 			bts, err = msgp.Skip(bts)
 			if err != nil {
@@ -4783,7 +4925,18 @@ func (z *InputChecked) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *InputChecked) Msgsize() (s int) {
-	s = 1 + 3 + msgp.Uint32Size + 7 + msgp.Uint64Size + 6 + msgp.BytesPrefixSize + len(z.Bytes) + 6 + msgp.BoolSize + 10 + msgp.Uint64Size + 11 + msgp.Uint64Size
+	s = 1 + 3 + msgp.Uint32Size + 7 + msgp.Uint64Size + 6 + msgp.BytesPrefixSize + len(z.Bytes) + 6 + msgp.BoolSize + 10 + msgp.Uint64Size + 11 + msgp.Uint64Size + 6
+	if z.Label == nil {
+		s += msgp.NilSize
+	} else {
+		s += msgp.StringPrefixSize + len(*z.Label)
+	}
+	s += 11
+	if z.Foreground == nil {
+		s += msgp.NilSize
+	} else {
+		s += msgp.StringPrefixSize + len(*z.Foreground)
+	}
 	return
 }
 

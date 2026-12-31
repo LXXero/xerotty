@@ -603,12 +603,12 @@ func (c *agentConn) handleTabsList(req *rpcRequest) *rpcResponse {
 		if lastIn.After(lastAny) {
 			lastAny = lastIn
 		}
-		name, title := t.Name(), t.Title()
+		name, title, foreground := t.LabelParts()
 		out = append(out, tabSummary{
 			ID: t.ID,
 			// No host prefix: this daemon can't know whether the
 			// user's GUI sees it as local or as a remote host.
-			Label:           tabs.Label("", name, title, t.Term.ForegroundProcessName()),
+			Label:           tabs.Label("", name, title, foreground),
 			Name:            name,
 			Title:           title,
 			Cols:            uint16(t.Term.Width()),
