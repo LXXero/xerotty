@@ -616,9 +616,11 @@ func (s *Server) sendPaste(id json.RawMessage, params json.RawMessage) *rpcRespo
 
 // ifUnchanged is the optional condition on send_input and send_paste:
 // the counters of the get_screen reply the caller decided from.
+// Raw, so that an explicit null still counts as a condition: a caller
+// copying counters a get_screen reply didn't have must be refused.
 type ifUnchanged struct {
-	InputSeq  *uint64 `json:"if_input_seq,omitempty"`
-	ScreenSeq *uint64 `json:"if_screen_seq,omitempty"`
+	InputSeq  json.RawMessage `json:"if_input_seq,omitempty"`
+	ScreenSeq json.RawMessage `json:"if_screen_seq,omitempty"`
 }
 
 func (c ifUnchanged) given() bool { return c.InputSeq != nil || c.ScreenSeq != nil }
@@ -626,10 +628,11 @@ func (c ifUnchanged) given() bool { return c.InputSeq != nil || c.ScreenSeq != n
 // checkedWrite writes only if the tab still has both counters. It never
 // falls back to an unconditional write.
 func checkedWrite(id json.RawMessage, src *daemonsource.Source, b []byte, paste bool, c ifUnchanged) *rpcResponse {
-	if c.InputSeq == nil || c.ScreenSeq == nil {
-		return rpcErrResp(id, -32602, "pass if_input_seq and if_screen_seq together; nothing was written")
+	var in, screen *uint64
+	if json.Unmarshal(c.InputSeq, &in) != nil || json.Unmarshal(c.ScreenSeq, &screen) != nil || in == nil || screen == nil {
+		return rpcErrResp(id, -32602, "pass if_input_seq and if_screen_seq together, as integers; nothing was written")
 	}
-	written, seq, err := src.CheckedWrite(b, paste, *c.InputSeq, *c.ScreenSeq)
+	written, seq, err := src.CheckedWrite(b, paste, *in, *screen)
 	if err != nil {
 		return rpcErrResp(id, -32000, "checked write: "+err.Error())
 	}

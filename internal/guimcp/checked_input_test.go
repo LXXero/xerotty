@@ -222,6 +222,13 @@ func TestCheckedSendNeedsBothCounters(t *testing.T) {
 			t.Errorf("%s alone: error %+v, want -32602", only, rerr)
 		}
 	}
+	for _, tool := range []string{"send_paste", "send_input"} {
+		field := map[string]string{"send_paste": "text", "send_input": "bytes"}[tool]
+		_, rerr := tab.mcp.call(t, 901, tool, map[string]any{"tab_id": "local:1", field: "report", "if_input_seq": nil, "if_screen_seq": nil})
+		if rerr == nil || rerr.Code != -32602 {
+			t.Errorf("%s with null counters: error %+v, want -32602", tool, rerr)
+		}
+	}
 	if got := *tab.screen().InputSeq; got != seq {
 		t.Errorf("input counter moved from %d to %d", seq, got)
 	}
