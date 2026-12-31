@@ -157,6 +157,13 @@ type Terminal struct {
 	lastOutputAt atomic.Int64
 	lastInputAt  atomic.Int64
 
+	// inputSeq counts input writes (see markInput). InputSeq and
+	// ScreenSeq add seqBase, the creation time in microseconds, so a
+	// counter read before a hot upgrade can't match one counted from
+	// zero again after it.
+	inputSeq atomic.Uint64
+	seqBase  uint64
+
 	// appCursor tracks DECCKM (DEC private mode 1). When set, arrow keys
 	// emit `ESC O X` instead of `ESC [ X` so pagers (less, git diff via
 	// less, vim insert-mode movement) recognize them. Flipped on the PTY
@@ -324,6 +331,7 @@ func newWithCmd(cfg *config.Config, cols, rows int, cwd string, launch *LaunchCm
 	now := time.Now().UnixNano()
 	t.lastOutputAt.Store(now)
 	t.lastInputAt.Store(now)
+	t.seqBase = uint64(now / 1000)
 
 	// Default cursor state — visible block. vt's callbacks will
 	// update these as the emulator parses DECTCEM / DECSCUSR.
@@ -825,8 +833,12 @@ func (t *Terminal) Write(p []byte) (int, error) {
 	return t.writePTY(p)
 }
 
-// markInput stamps the input activity clock.
-func (t *Terminal) markInput() { t.lastInputAt.Store(time.Now().UnixNano()) }
+// markInput stamps the input activity clock, then counts the write: a
+// reader that sees the new count also sees the new stamp.
+func (t *Terminal) markInput() {
+	t.lastInputAt.Store(time.Now().UnixNano())
+	t.inputSeq.Add(1)
+}
 
 // LastOutput / LastInput report the wall-clock time of the most recent
 // PTY output batch and the most recent input write. Zero time only if
@@ -1957,6 +1969,7 @@ func (t *Terminal) ForegroundProcessName() string {
 // Use this for all clipboard paste paths so editors/shells that opted
 // into bracketed paste cannot interpret pasted newlines as commands.
 func (t *Terminal) Paste(text string) {
+	t.markInput()
 	_, _ = t.writePTY(t.PasteBytes(text))
 }
 

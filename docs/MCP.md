@@ -183,6 +183,32 @@ which raw bytes can't do; chords with no classic terminal encoding
 tokens error with the full vocabulary. `send_input` remains for
 truly raw bytes (standard JSON unescaping, no extra layer).
 
+**Writing only if nothing changed (GUI socket).** An agent that reads
+a screen and then types can't see a key pressed in between. The GUI's
+`get_screen` therefore returns two counters, read together with the
+rows and the cursor by the daemon that owns the tab: `input_seq` goes
+up with every write to the tab's input, from a person or an agent, and
+`screen_seq` with every output or resize. Pass both back:
+
+```json
+send_paste {"tab_id": "local:1", "text": "hello", "if_input_seq": 1798736400000007, "if_screen_seq": 1798736400000042}
+send_input {"tab_id": "local:1", "bytes": "\r", "if_input_seq": 1798736400000008, "if_screen_seq": 1798736400000043}
+```
+
+The daemon compares and writes in one step. If either counter moved it
+writes nothing and the reply is `{"written": false}`; otherwise it is
+`{"written": true, "input_seq": n}`, and a later `get_screen` with an
+`input_seq` other than `n` means someone else has written too. A key
+already counted may not be on the screen yet, so also check
+`last_input_age_ms` in `list_tabs` after reading the screen. A checked
+write is at most 16 KiB. When the tab's daemon is older than this or
+not connected, `get_screen` has no counters and a checked write is an
+error that writes nothing. Any other error, such as a timeout, leaves
+the outcome unknown: read the screen before trying again. Checked
+writes to a program that redraws constantly will often be refused; read
+again and retry. The per-daemon socket has neither the counters nor the
+conditions.
+
 `tools/list` is always the authoritative catalog — descriptions and
 schemas come back in the listing.
 

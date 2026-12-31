@@ -90,6 +90,10 @@ func TestAdoptReplaysEmuState(t *testing.T) {
 			t.Errorf("%s: adopted %+v, captured %+v", v1.Type().Field(i).Name, v2.Field(i).Interface(), v1.Field(i).Interface())
 		}
 	}
+	// A counter read before the upgrade must not match one after it.
+	if neu.InputSeq() <= old.InputSeq() || neu.ScreenSeq() <= old.ScreenSeq() {
+		t.Error("input or screen counter went back across adopt")
+	}
 	if !neu.IsAltScreen() {
 		t.Error("alt screen lost across adopt")
 	}

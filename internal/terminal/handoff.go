@@ -221,6 +221,7 @@ func Adopt(spec AdoptSpec) (*Terminal, error) {
 	}
 	t.lastOutputAt.Store(lastOut)
 	t.lastInputAt.Store(lastIn)
+	t.seqBase = uint64(now / 1000)
 
 	t.installCallbacks()
 

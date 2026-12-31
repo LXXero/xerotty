@@ -15,11 +15,11 @@
 // (initialize / tools/list / tools/call) as internal/mcp. Tools:
 //
 //	list_tabs                    -> [{id, host, label, title, cols, rows, window, daemon_window_id, ...}]
-//	get_screen   {tab_id}         -> {cols, rows, lines}
+//	get_screen   {tab_id}         -> {cols, rows, lines, cursor, input_seq, screen_seq}
 //	get_scrollback {tab_id, ...}  -> {from, to, total, lines}
-//	send_input   {tab_id, bytes}
+//	send_input   {tab_id, bytes, if_input_seq?, if_screen_seq?}
 //	send_keys    {tab_id, text?, keys?[]}
-//	send_paste   {tab_id, text}
+//	send_paste   {tab_id, text, if_input_seq?, if_screen_seq?}
 //	create_tab   {host?, name?, cols?, rows?, cwd?} -> {tab_id, reused}
 //	attach_host  {host}           -> {host, already_attached}
 //	list_hosts                    -> {hosts: [{name, attached, known_from}]}
@@ -45,6 +45,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/LXXero/xerotty/internal/daemonsource"
 	"github.com/LXXero/xerotty/internal/memreport"
@@ -439,18 +441,27 @@ func (s *Server) getScreen(id json.RawMessage, params json.RawMessage) *rpcRespo
 	if !ok {
 		return rpcErrResp(id, -32004, "tab not found: "+p.TabID)
 	}
-	grid := src.SnapshotViewport()
+	res := map[string]any{}
+	var grid [][]uv.Cell
+	var row, col int
+	var visible bool
+	// The daemon's own screen carries the counters a checked write
+	// needs. The mirror is the fallback for a daemon that can't answer;
+	// it has none, so nothing can be checked against it.
+	if live, err := src.LiveScreen(); err == nil {
+		grid, row, col, visible = live.Grid, live.CursorRow, live.CursorCol, live.CursorVisible
+		res["input_seq"], res["screen_seq"] = live.InputSeq, live.ScreenSeq
+	} else {
+		grid = src.SnapshotViewport()
+		pos := src.Emulator().CursorPosition()
+		row, col, visible = pos.Y, pos.X, src.CursorVisible()
+	}
 	cols := 0
 	if len(grid) > 0 {
 		cols = len(grid[0])
 	}
-	pos := src.Emulator().CursorPosition()
-	res := map[string]any{
-		"cols": cols, "rows": len(grid),
-		"cursor": map[string]any{
-			"row": pos.Y, "col": pos.X, "visible": src.CursorVisible(),
-		},
-	}
+	res["cols"], res["rows"] = cols, len(grid)
+	res["cursor"] = map[string]any{"row": row, "col": col, "visible": visible}
 	if p.Styled {
 		res["runs"] = screentext.StyledLines(grid)
 	} else {
@@ -536,6 +547,7 @@ func (s *Server) sendInput(id json.RawMessage, params json.RawMessage) *rpcRespo
 	var p struct {
 		TabID string `json:"tab_id"`
 		Bytes string `json:"bytes"`
+		ifUnchanged
 	}
 	if err := decodeArgs(params, &p); err != nil {
 		return rpcErrResp(id, -32602, err.Error())
@@ -543,6 +555,9 @@ func (s *Server) sendInput(id json.RawMessage, params json.RawMessage) *rpcRespo
 	src, ok := s.backend.SourceFor(p.TabID)
 	if !ok {
 		return rpcErrResp(id, -32004, "tab not found: "+p.TabID)
+	}
+	if p.given() {
+		return checkedWrite(id, src, []byte(p.Bytes), false, p.ifUnchanged)
 	}
 	if _, err := src.AgentWrite([]byte(p.Bytes)); err != nil {
 		return rpcErrResp(id, -32000, "write: "+err.Error())
@@ -583,6 +598,7 @@ func (s *Server) sendPaste(id json.RawMessage, params json.RawMessage) *rpcRespo
 	var p struct {
 		TabID string `json:"tab_id"`
 		Text  string `json:"text"`
+		ifUnchanged
 	}
 	if err := decodeArgs(params, &p); err != nil {
 		return rpcErrResp(id, -32602, err.Error())
@@ -591,8 +607,36 @@ func (s *Server) sendPaste(id json.RawMessage, params json.RawMessage) *rpcRespo
 	if !ok {
 		return rpcErrResp(id, -32004, "tab not found: "+p.TabID)
 	}
+	if p.given() {
+		return checkedWrite(id, src, []byte(p.Text), true, p.ifUnchanged)
+	}
 	src.AgentPaste(p.Text)
 	return okResp(id, map[string]bool{"ok": true})
+}
+
+// ifUnchanged is the optional condition on send_input and send_paste:
+// the counters of the get_screen reply the caller decided from.
+type ifUnchanged struct {
+	InputSeq  *uint64 `json:"if_input_seq,omitempty"`
+	ScreenSeq *uint64 `json:"if_screen_seq,omitempty"`
+}
+
+func (c ifUnchanged) given() bool { return c.InputSeq != nil || c.ScreenSeq != nil }
+
+// checkedWrite writes only if the tab still has both counters. It never
+// falls back to an unconditional write.
+func checkedWrite(id json.RawMessage, src *daemonsource.Source, b []byte, paste bool, c ifUnchanged) *rpcResponse {
+	if c.InputSeq == nil || c.ScreenSeq == nil {
+		return rpcErrResp(id, -32602, "pass if_input_seq and if_screen_seq together; nothing was written")
+	}
+	written, seq, err := src.CheckedWrite(b, paste, *c.InputSeq, *c.ScreenSeq)
+	if err != nil {
+		return rpcErrResp(id, -32000, "checked write: "+err.Error())
+	}
+	if !written {
+		return okResp(id, map[string]any{"written": false})
+	}
+	return okResp(id, map[string]any{"written": true, "input_seq": seq})
 }
 
 // --- helpers ---
@@ -717,14 +761,16 @@ func toolCatalog() []map[string]any {
 		}
 		return m
 	}
+	seqProp := map[string]any{"type": "integer", "description": "write only if this counter from get_screen is unchanged; pass both counters"}
+	const checked = " With if_input_seq and if_screen_seq (from the get_screen reply you decided from) the tab's daemon compares and writes in one step: {written:false} means someone typed or the screen changed and nothing was written; {written:true, input_seq} gives the input counter after this write."
 	return []map[string]any{
 		{"name": "list_tabs", "description": "List every tab across all daemons this GUI is connected to (local + remote hosts). IDs are namespaced \"<host>:<tabid>\". label is the text on the user's tab bar (assigned name, else program title, else foreground process; \"host: \" prefix for remote tabs; never includes a status glyph like ✳/◐ even where the tab bar shows one — read title for that) — refer to tabs by label when talking to the user, and use the id only in tool calls.", "inputSchema": obj(map[string]any{})},
-		{"name": "get_screen", "description": "Read a tab's visible viewport. tab_id is the namespaced ID from list_tabs. Always includes cursor {row, col, visible}. With styled=true, lines become runs of styled text ({t, fg, bg, a}) instead of flat strings — use it to tell presentation apart from content: faint (a:\"faint\") text at/after the cursor is typically a TUI's autocomplete ghost text the user has NOT typed; red fg usually means an error.", "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "styled": map[string]any{"type": "boolean", "description": "return styled runs instead of flat lines"}}, "tab_id")},
+		{"name": "get_screen", "description": "Read a tab's visible viewport. tab_id is the namespaced ID from list_tabs. Always includes cursor {row, col, visible}. input_seq (goes up with every write to the tab's input) and screen_seq (goes up with every output or resize) are for send_input / send_paste's if_* conditions; both are missing when the tab's daemon is too old or not connected. With styled=true, lines become runs of styled text ({t, fg, bg, a}) instead of flat strings — use it to tell presentation apart from content: faint (a:\"faint\") text at/after the cursor is typically a TUI's autocomplete ghost text the user has NOT typed; red fg usually means an error.", "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "styled": map[string]any{"type": "boolean", "description": "return styled runs instead of flat lines"}}, "tab_id")},
 		{"name": "get_heap_report", "description": "Return the GUI process's memory reading: live heap, heap in use, heap released, resident size, the GC percent and memory limit in effect, and the collector's CPU time (seconds, and as a share of the runtime's total CPU time, /cpu/classes/total:cpu-seconds, which counts idle processors). gc (default true) runs a collection first. profile=true also writes a pprof heap profile next to the GUI MCP socket and returns its path.", "inputSchema": obj(map[string]any{"gc": map[string]any{"type": "boolean"}, "profile": map[string]any{"type": "boolean"}})},
 		{"name": "get_scrollback", "description": "Read a tab's scrollback history. from/to are absolute row indices (0 = oldest; total = current depth); defaults to the last 200 rows. The reply's from/to is the range actually served — truncated=true means rows past `to` could not be read (e.g. daemon unreachable). styled=true returns styled runs instead of flat lines (see get_screen).", "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "from": map[string]any{"type": "integer"}, "to": map[string]any{"type": "integer"}, "styled": map[string]any{"type": "boolean"}}, "tab_id")},
-		{"name": "send_input", "description": "Write raw bytes to a tab's PTY. The string is used as-is after standard JSON unescaping — no extra escape layer. Prefer send_keys for keystrokes (enter, ctrl+c, arrows): it cannot be mis-escaped.", "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "bytes": strProp("raw bytes")}, "tab_id", "bytes")},
+		{"name": "send_input", "description": "Write raw bytes to a tab's PTY. The string is used as-is after standard JSON unescaping — no extra escape layer. Prefer send_keys for keystrokes (enter, ctrl+c, arrows): it cannot be mis-escaped." + checked, "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "bytes": strProp("raw bytes"), "if_input_seq": seqProp, "if_screen_seq": seqProp}, "tab_id", "bytes")},
 		{"name": "send_keys", "description": "Press keys by NAME — use this instead of guessing raw byte escapes for send_input (sending Enter as \\r/\\n escape soup is a known failure loop; here it is just \"enter\"). Optional `text` is sent first, completely literally (no escape interpretation), then each `keys` token is pressed in order. When the app turned on bracketed paste (DECSET 2004), the text is sent as a paste (wrapped in paste markers) so a trailing enter still submits; otherwise it is typed. Tokens: a single literal character, or a named key (enter, esc, tab, backspace, space, delete, insert, up, down, left, right, home, end, pageup, pagedown, f1-f12), with optional modifier prefixes joined by + or - (ctrl+c, alt+enter, ctrl+shift+up, ctrl++ = ctrl and '+'; tmux-style C-c / M-x also accepted). Arrows honor the tab's app-cursor mode automatically. Example: run a command = {text: \"ls\", keys: [\"enter\"]}; interrupt = {keys: [\"ctrl+c\"]}.", "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "text": strProp("literal text sent before the keys (pasted when the app enabled bracketed paste)"), "keys": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "key tokens pressed in order"}}, "tab_id")},
-		{"name": "send_paste", "description": "Paste text into a tab (bracketed-paste aware).", "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "text": strProp("text")}, "tab_id", "text")},
+		{"name": "send_paste", "description": "Paste text into a tab (bracketed-paste aware)." + checked, "inputSchema": obj(map[string]any{"tab_id": strProp("namespaced id"), "text": strProp("text"), "if_input_seq": seqProp, "if_screen_seq": seqProp}, "tab_id", "text")},
 		{"name": "create_tab", "description": "Open a tab on a host's daemon (default: the local one). Pass a stable `name` to make this idempotent — the first call spawns and labels the tab, later calls with the same name return that same tab (reused=true) instead of stacking duplicates; prefer that over spawning fresh tabs. The tab appears in the user's GUI immediately. Returns the namespaced tab_id.", "inputSchema": obj(map[string]any{"host": strProp("host namespace from list_tabs or list_hosts (default \"\" = local); a host the GUI is not attached to yet is attached first, as attach_host does"), "name": strProp("stable reuse label (e.g. \"build\"); omit for a one-off tab"), "cols": map[string]any{"type": "integer"}, "rows": map[string]any{"type": "integer"}, "cwd": strProp("starting folder for the shell, on that host; a folder that does not exist there falls back to the home folder. Ignored when reusing an existing named tab.")})},
 		{"name": "attach_host", "description": "Attach the GUI to a host's daemon, as the Remote menu's Reattach does: ssh to it, run `xerotty serve --stdio` there (which starts the host's daemon if it is not running), and adopt the host's existing tabs into the user's active window. It shows the user no dialog; a failure comes back to you only. host is a [[hosts]] name, a destination typed into the connect dialog this session, or an ssh destination: [user@]host[:port] with user and host made of letters, digits, '.', '_' and '-' (not starting with '-') and port 1-65535, or [user@] and a bare IPv6 address. It becomes the host namespace in tab ids. Idempotent: already_attached=true when it was attached before. Waits up to 60s; a dial that takes longer is cancelled.", "inputSchema": obj(map[string]any{"host": strProp("host name or ssh destination")}, "host")},
 		{"name": "list_hosts", "description": "List the hosts the GUI is attached to (attached=true) and the ones it knows of: known_from lists \"hosts\" ([[hosts]] in the config), \"connect\" (typed into the connect dialog this session) and \"ssh_config\" (a Host alias in ~/.ssh/config). Any ssh destination can be attached, listed or not.", "inputSchema": obj(map[string]any{})},

@@ -163,7 +163,18 @@ const (
 	// waiting client reports that host as unable to serve events.
 	MsgEventsWaitReq MsgType = 53 // client → server: tab events after a cursor, blocking up to a timeout
 	MsgEvents        MsgType = 54 // server → client: reply for EventsWaitReq
+
+	// Additive (no version bump): a client sends these only to a daemon
+	// whose HelloAck lists CapCheckedInput.
+	MsgScreenReq         MsgType = 55 // client → server: read the live screen and its counters
+	MsgScreen            MsgType = 56 // server → client: reply for ScreenReq
+	MsgInputChecked      MsgType = 57 // client → server: write input if the tab is unchanged
+	MsgInputCheckedReply MsgType = 58 // server → client: reply for InputChecked
 )
+
+// CapCheckedInput in HelloAck.Caps: the daemon answers MsgScreenReq
+// and MsgInputChecked.
+const CapCheckedInput = "checked-input"
 
 // Hello is the first frame a client sends after connecting. The
 // server validates the version and replies with HelloAck.
@@ -184,6 +195,8 @@ type HelloAck struct {
 	ServerVersion uint16 `msg:"server_version"`
 	ServerID      string `msg:"server_id"`          // unique per daemon instance: hostname:pid
 	Hostname      string `msg:"hostname,omitempty"` // just the hostname, for UI display
+	// Caps lists optional features this daemon has (CapCheckedInput).
+	Caps []string `msg:"caps,omitempty"`
 }
 
 // Attach asks the server to attach this connection to a session. A
@@ -888,4 +901,51 @@ type Events struct {
 	Last   uint64     `msg:"last"`
 	Epoch  string     `msg:"epoch"`
 	Missed bool       `msg:"missed,omitempty"`
+}
+
+// ScreenReq asks the daemon for a tab's screen as it is now. The cell
+// frames a client mirrors arrive separately from the cursor and carry
+// no counters, so a mirror can't say which state it shows.
+type ScreenReq struct {
+	ID    uint32 `msg:"id"`
+	ReqID uint64 `msg:"req_id"`
+}
+
+// Screen replies to ScreenReq with one consistent state: the grid, the
+// cursor, and the counters to pass back in InputChecked. InputSeq goes
+// up with every input write and ScreenSeq with every output or resize.
+// Error is set, and the rest empty, when the tab doesn't exist.
+type Screen struct {
+	ReqID          uint64   `msg:"req_id"`
+	Grid           [][]Cell `msg:"grid"`
+	CursorRow      uint16   `msg:"cursor_row"`
+	CursorCol      uint16   `msg:"cursor_col"`
+	CursorVisible  bool     `msg:"cursor_visible"`
+	InputSeq       uint64   `msg:"input_seq"`
+	ScreenSeq      uint64   `msg:"screen_seq"`
+	LastInputAgeMs int64    `msg:"last_input_age_ms"`
+	Error          string   `msg:"error,omitempty"`
+}
+
+// InputChecked is agent input that the daemon writes only if the tab
+// still has both counters from a Screen. It is queued behind the
+// input this connection sent earlier. Paste wraps Bytes like
+// InputPaste.
+type InputChecked struct {
+	ID        uint32 `msg:"id"`
+	ReqID     uint64 `msg:"req_id"`
+	Bytes     []byte `msg:"bytes"`
+	Paste     bool   `msg:"paste,omitempty"`
+	InputSeq  uint64 `msg:"input_seq"`
+	ScreenSeq uint64 `msg:"screen_seq"`
+}
+
+// InputCheckedReply answers InputChecked. Written=false without an
+// Error means a counter had moved and nothing was written. InputSeq is
+// the counter after the write.
+type InputCheckedReply struct {
+	ReqID    uint64 `msg:"req_id"`
+	Written  bool   `msg:"written"`
+	InputSeq uint64 `msg:"input_seq"`
+	Error    string `msg:"error,omitempty"`
 }

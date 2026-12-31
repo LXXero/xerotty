@@ -132,6 +132,10 @@ type Hub struct {
 	// pendingEvents correlates EventsWaitReq replies (the GUI MCP's
 	// wait_for_events) the same way — ReqID → waiter.
 	pendingEvents map[uint64]chan *protocol.Events
+	// pendingScreens and pendingChecked correlate live screen reads and
+	// conditional writes (checked_input.go) — ReqID → waiter.
+	pendingScreens map[uint64]chan *protocol.Screen
+	pendingChecked map[uint64]chan *protocol.InputCheckedReply
 	// pendingRanges correlates private scrollback fetches (MCP history
 	// reads of rows outside the GUI's window) — ReqID → waiter. Kept
 	// apart from the window path so a read never moves what the user
@@ -201,6 +205,8 @@ func NewHub(c *clientproto.Client) *Hub {
 		pendingCreates:       make(map[uint64]chan createResult),
 		pendingClientLists:   make(map[uint64]chan []protocol.ClientInfo),
 		pendingEvents:        make(map[uint64]chan *protocol.Events),
+		pendingScreens:       make(map[uint64]chan *protocol.Screen),
+		pendingChecked:       make(map[uint64]chan *protocol.InputCheckedReply),
 		pendingRanges:        make(map[uint64]chan *protocol.ScrollbackRange),
 		pendingWindowCreates: make(map[uint64]chan *protocol.WindowCreated),
 		createTimeout:        tabCreateTimeout,
@@ -1085,6 +1091,10 @@ func (h *Hub) route(cli *clientproto.Client) {
 			}
 		case cl := <-cli.ClientsLists():
 			h.deliverClientsList(cl)
+		case f := <-cli.Screens():
+			deliver(h, h.pendingScreens, f.ReqID, f)
+		case f := <-cli.InputCheckedReplies():
+			deliver(h, h.pendingChecked, f.ReqID, f)
 		case ev := <-cli.Events():
 			h.deliverEvents(ev)
 		case f := <-cli.ScrollbackCleared():

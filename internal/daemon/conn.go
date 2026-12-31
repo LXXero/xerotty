@@ -74,6 +74,9 @@ type inputFrame struct {
 	tab   *Tab
 	bytes []byte
 	paste bool
+	// checked, when set, makes this a conditional write that is
+	// answered (see checked_input.go).
+	checked *protocol.InputChecked
 }
 
 // outQueueCap bounds the per-conn ordered send queue. Large enough to
@@ -653,6 +656,7 @@ func (c *clientConn) handshake() error {
 		ServerVersion: protocol.ProtocolVersion,
 		ServerID:      fmt.Sprintf("%s:%d", host, os.Getpid()),
 		Hostname:      host,
+		Caps:          []string{protocol.CapCheckedInput},
 	})
 }
 
@@ -913,6 +917,22 @@ func (c *clientConn) dispatch(t protocol.MsgType, body []byte) error {
 		// Blocks up to the request's timeout, so off the read loop
 		// (which must keep answering pings).
 		go c.handleEventsWait(&msg)
+		return nil
+	case protocol.MsgScreenReq:
+		var msg protocol.ScreenReq
+		if _, err := msg.UnmarshalMsg(body); err != nil {
+			return err
+		}
+		// The reply can wait for queue room, so off the read loop,
+		// which alone may read c.session.
+		go c.handleScreenReq(c.tabByID(msg.ID), &msg)
+		return nil
+	case protocol.MsgInputChecked:
+		var msg protocol.InputChecked
+		if _, err := msg.UnmarshalMsg(body); err != nil {
+			return err
+		}
+		c.handleInputChecked(&msg)
 		return nil
 	case protocol.MsgTabRename:
 		var msg protocol.TabRename
@@ -1252,10 +1272,16 @@ func (c *clientConn) enqueueInput(id uint32, b []byte, paste, agent bool) error 
 }
 
 func (c *clientConn) enqueueInputForTab(t *Tab, b []byte, paste bool) error {
-	if t == nil || len(b) == 0 {
+	return c.enqueueFrame(inputFrame{tab: t, bytes: b, paste: paste})
+}
+
+// enqueueFrame queues a copy of frame's bytes. A frame without a tab
+// or bytes is ignored.
+func (c *clientConn) enqueueFrame(frame inputFrame) error {
+	if frame.tab == nil || len(frame.bytes) == 0 {
 		return nil
 	}
-	n := int64(len(b))
+	n := int64(len(frame.bytes))
 	for {
 		pending := c.inputBytes.Load()
 		if pending+n > inputQueueMaxBytes {
@@ -1265,7 +1291,7 @@ func (c *clientConn) enqueueInputForTab(t *Tab, b []byte, paste bool) error {
 			break
 		}
 	}
-	frame := inputFrame{tab: t, bytes: append([]byte(nil), b...), paste: paste}
+	frame.bytes = append([]byte(nil), frame.bytes...)
 	select {
 	case c.inputCh <- frame:
 		return nil
@@ -1290,7 +1316,13 @@ func (c *clientConn) inputLoop() {
 			if frame.paste {
 				data = frame.tab.Term.PasteBytes(string(frame.bytes))
 			}
-			_, err := frame.tab.Term.WriteCancel(c.inputStop, data, progress)
+			var err error
+			if frame.checked != nil {
+				err = c.writeChecked(frame, data)
+				progress(len(data))
+			} else {
+				_, err = frame.tab.Term.WriteCancel(c.inputStop, data, progress)
+			}
 			if err != nil && !errors.Is(err, terminal.ErrWriteCancelled) {
 				logf("client %q input write to tab %d: %v", c.clientID, frame.tab.ID, err)
 			}

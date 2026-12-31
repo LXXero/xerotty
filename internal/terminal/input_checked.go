@@ -1,0 +1,93 @@
+package terminal
+
+import (
+	"errors"
+	"time"
+
+	"github.com/LXXero/xerotty/internal/protocol"
+)
+
+// MaxCheckedWrite is the largest WriteChecked payload. It is one
+// inputWriteChunk, so an abandoned write holds no more than WriteCancel's.
+const MaxCheckedWrite = inputWriteChunk
+
+// ErrCheckedWriteTooLarge is returned by WriteChecked for a payload
+// over MaxCheckedWrite. Nothing is written.
+var ErrCheckedWriteTooLarge = errors.New("terminal: checked write is larger than 16 KiB")
+
+// Screen is the visible grid with the counters that date it.
+type Screen struct {
+	Grid                 [][]protocol.Cell
+	CursorRow, CursorCol int
+	CursorVisible        bool
+	InputSeq, ScreenSeq  uint64
+	LastInput            time.Time
+}
+
+// InputSeq goes up with every input write, from a person or an agent.
+// The emulator's own replies to the program (device reports, OSC 52)
+// don't count: nobody typed them.
+func (t *Terminal) InputSeq() uint64 { return t.seqBase + t.inputSeq.Load() }
+
+// ScreenSeq goes up with every batch of program output and every
+// resize, so an equal value means an identical screen.
+func (t *Terminal) ScreenSeq() uint64 { return t.seqBase + t.renderGen.Load() }
+
+// Screen reads the grid, the cursor and both counters as one state.
+// Input is counted before it reaches the program, so InputSeq can
+// include a key the grid doesn't show yet; LastInput is read after it
+// and tells the caller how recent that key is.
+func (t *Terminal) Screen() Screen {
+	t.publishMu.Lock()
+	defer t.publishMu.Unlock()
+	s := Screen{InputSeq: t.InputSeq(), ScreenSeq: t.ScreenSeq(), LastInput: t.LastInput()}
+	s.Grid = t.viewportWireLocked(nil)
+	pos := t.Emu.CursorPosition()
+	s.CursorRow, s.CursorCol, s.CursorVisible = pos.Y, pos.X, t.CursorVisible()
+	return s
+}
+
+// WriteChecked writes p only if both counters still have the values
+// the caller read with the screen. A caller that decides from a screen
+// can't close the gap before its write by reading again; here the
+// comparison and the write are one step. It holds the write slot from
+// the comparison until p is written, and input counts itself before it
+// waits for the slot, so a key pressed before the comparison stops the
+// write and a later one reaches the program after p.
+//
+// seq is the input counter after this write: any other value read
+// later means someone else has written too.
+func (t *Terminal) WriteChecked(cancel <-chan struct{}, inputSeq, screenSeq uint64, p []byte) (written bool, seq uint64, err error) {
+	if len(p) > MaxCheckedWrite {
+		return false, 0, ErrCheckedWriteTooLarge
+	}
+	slot := t.writeSlot()
+	select {
+	case <-cancel:
+		return false, 0, ErrWriteCancelled
+	case slot <- struct{}{}:
+	}
+	// publishMu: output already in the emulator must be counted.
+	t.publishMu.Lock()
+	same := t.ScreenSeq() == screenSeq &&
+		t.inputSeq.CompareAndSwap(inputSeq-t.seqBase, inputSeq-t.seqBase+1)
+	t.publishMu.Unlock()
+	if !same {
+		<-slot
+		return false, 0, nil
+	}
+	t.lastInputAt.Store(time.Now().UnixNano())
+	buf := append([]byte(nil), p...)
+	done := make(chan error, 1)
+	go func() {
+		_, werr := t.ptmx.Write(buf)
+		<-slot
+		done <- werr
+	}()
+	select {
+	case <-cancel:
+		return false, 0, ErrWriteCancelled
+	case err = <-done:
+		return err == nil, inputSeq + 1, err
+	}
+}
