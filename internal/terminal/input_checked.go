@@ -71,12 +71,15 @@ func (t *Terminal) WriteChecked(cancel <-chan struct{}, inputSeq, screenSeq uint
 	t.publishMu.Lock()
 	same := t.ScreenSeq() == screenSeq &&
 		t.inputSeq.CompareAndSwap(inputSeq-t.seqBase, inputSeq-t.seqBase+1)
+	if same {
+		// Before Unlock, so Screen never pairs this count with an older time.
+		t.lastInputAt.Store(time.Now().UnixNano())
+	}
 	t.publishMu.Unlock()
 	if !same {
 		<-slot
 		return false, 0, nil
 	}
-	t.lastInputAt.Store(time.Now().UnixNano())
 	buf := append([]byte(nil), p...)
 	done := make(chan error, 1)
 	go func() {
