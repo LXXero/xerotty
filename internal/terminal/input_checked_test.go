@@ -141,3 +141,35 @@ func TestWriteCheckedTooLargeOrCancelled(t *testing.T) {
 		t.Error("a write that never happened was counted as input")
 	}
 }
+
+// WriteCancel frees the write slot between chunks. A checked write whose
+// counters were read after it began must not land in the gap.
+func TestWriteCheckedRefusesBetweenChunks(t *testing.T) {
+	cfg := config.Default()
+	cmd := &LaunchCmd{Argv: []string{"sh", "-c", "stty raw -echo; echo ready; exec cat >/dev/null"}}
+	term, err := NewWithCmd(&cfg, 80, 24, "", cmd)
+	if err != nil {
+		t.Skipf("PTY unavailable: %v", err)
+	}
+	t.Cleanup(term.Close)
+	waitScreen(t, term, "ready")
+
+	chunks := 0
+	_, err = term.WriteCancel(nil, make([]byte, 2*inputWriteChunk), func(int) {
+		chunks++
+		if chunks != 1 {
+			return
+		}
+		s := term.Screen()
+		if written, _, err := term.WriteChecked(nil, s.InputSeq, s.ScreenSeq, []byte("report")); written || err != nil {
+			t.Errorf("between chunks: WriteChecked = %v, %v; want false, nil", written, err)
+		}
+	})
+	if err != nil || chunks != 2 {
+		t.Fatalf("WriteCancel wrote %d chunks, %v; want 2, nil", chunks, err)
+	}
+	s := term.Screen()
+	if written, _, err := term.WriteChecked(nil, s.InputSeq, s.ScreenSeq, []byte("report")); !written || err != nil {
+		t.Fatalf("after the write: WriteChecked = %v, %v; want true, nil", written, err)
+	}
+}

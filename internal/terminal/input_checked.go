@@ -53,7 +53,9 @@ func (t *Terminal) Screen() Screen {
 // comparison and the write are one step. It holds the write slot from
 // the comparison until p is written, and input counts itself before it
 // waits for the slot, so a key pressed before the comparison stops the
-// write and a later one reaches the program after p.
+// write and a later one reaches the program after p. It also refuses
+// while another input write is unfinished: WriteCancel frees the slot
+// between chunks, and p must not land inside one.
 //
 // seq is the input counter after this write: any other value read
 // later means someone else has written too.
@@ -69,7 +71,7 @@ func (t *Terminal) WriteChecked(cancel <-chan struct{}, inputSeq, screenSeq uint
 	}
 	// publishMu: output already in the emulator must be counted.
 	t.publishMu.Lock()
-	same := t.ScreenSeq() == screenSeq &&
+	same := t.inputPending.Load() == 0 && t.ScreenSeq() == screenSeq &&
 		t.inputSeq.CompareAndSwap(inputSeq-t.seqBase, inputSeq-t.seqBase+1)
 	if same {
 		// Before Unlock, so Screen never pairs this count with an older time.

@@ -162,7 +162,9 @@ type Terminal struct {
 	// counter read before a hot upgrade can't match one counted from
 	// zero again after it.
 	inputSeq atomic.Uint64
-	seqBase  uint64
+	// inputPending counts input writes still in progress.
+	inputPending atomic.Int32
+	seqBase      uint64
 
 	// appCursor tracks DECCKM (DEC private mode 1). When set, arrow keys
 	// emit `ESC O X` instead of `ESC [ X` so pagers (less, git diff via
@@ -828,9 +830,17 @@ func copyCell(c *uv.Cell) *uv.Cell {
 // Write sends data to the PTY (keyboard input).
 func (t *Terminal) Write(p []byte) (int, error) {
 	if len(p) > 0 {
-		t.markInput()
+		defer t.beginInput()()
 	}
 	return t.writePTY(p)
+}
+
+// beginInput marks an input write and holds WriteChecked off until the
+// returned func is called.
+func (t *Terminal) beginInput() (done func()) {
+	t.inputPending.Add(1)
+	t.markInput()
+	return func() { t.inputPending.Add(-1) }
 }
 
 // markInput stamps the input activity clock, then counts the write: a
@@ -1969,7 +1979,7 @@ func (t *Terminal) ForegroundProcessName() string {
 // Use this for all clipboard paste paths so editors/shells that opted
 // into bracketed paste cannot interpret pasted newlines as commands.
 func (t *Terminal) Paste(text string) {
-	t.markInput()
+	defer t.beginInput()()
 	_, _ = t.writePTY(t.PasteBytes(text))
 }
 
