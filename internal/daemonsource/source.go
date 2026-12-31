@@ -944,8 +944,13 @@ func (s *Source) anchorInputAge(ageMs int64) {
 		return
 	}
 	anchored := time.Now().UnixNano() - ageMs*int64(time.Millisecond)
-	if anchored > s.lastInputAt.Load() {
-		s.lastInputAt.Store(anchored)
+	// LiveScreen and the tab-state router both call this: compare and
+	// swap, so the older of two ages never wins.
+	for {
+		last := s.lastInputAt.Load()
+		if anchored <= last || s.lastInputAt.CompareAndSwap(last, anchored) {
+			return
+		}
 	}
 }
 
