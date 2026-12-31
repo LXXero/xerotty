@@ -15,6 +15,7 @@ import (
 	"log"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -225,7 +226,12 @@ type Client struct {
 	proposals     chan *protocol.ProposalsChanged
 	topology      chan *protocol.TopologyChanged
 	errCh         chan *protocol.Error
+	screen        chan *protocol.Screen
+	inputChecked  chan *protocol.InputCheckedReply
 	closed        chan struct{}
+
+	// checkedInput: the daemon's HelloAck listed CapCheckedInput.
+	checkedInput atomic.Bool
 
 	// Closed once Run returns. Hand-rolled because we want
 	// "read loop exited cleanly or because of an error" to be
@@ -279,6 +285,8 @@ func wrap(conn net.Conn) *Client {
 		proposals:         make(chan *protocol.ProposalsChanged, 8),
 		topology:          make(chan *protocol.TopologyChanged, 8),
 		errCh:             make(chan *protocol.Error, 4),
+		screen:            make(chan *protocol.Screen, 4),
+		inputChecked:      make(chan *protocol.InputCheckedReply, 4),
 		closed:            make(chan struct{}),
 	}
 	// Wrap the reader so EVERY successful read bumps lastInbound at byte
@@ -504,6 +512,7 @@ func (c *Client) HelloVersion(clientID string, version uint16) (*protocol.HelloA
 		return nil, fmt.Errorf("unmarshal HelloAck: %w", err)
 	}
 	c.version.Store(uint32(version))
+	c.checkedInput.Store(slices.Contains(ack.Caps, protocol.CapCheckedInput))
 	return &ack, nil
 }
 
@@ -822,6 +831,28 @@ func (c *Client) SendEventsWaitReq(req *protocol.EventsWaitReq) error {
 	return c.send(protocol.MsgEventsWaitReq, req)
 }
 
+// CheckedInput reports whether this daemon answers SendScreenReq and
+// SendInputChecked. An older one drops the connection on them.
+func (c *Client) CheckedInput() bool { return c.checkedInput.Load() }
+
+// Screens returns the channel of ScreenReq replies.
+func (c *Client) Screens() <-chan *protocol.Screen { return c.screen }
+
+// InputCheckedReplies returns the channel of InputChecked replies.
+func (c *Client) InputCheckedReplies() <-chan *protocol.InputCheckedReply { return c.inputChecked }
+
+// SendScreenReq asks for a tab's live screen; the reply arrives on
+// Screens, correlated by reqID.
+func (c *Client) SendScreenReq(id uint32, reqID uint64) error {
+	return c.send(protocol.MsgScreenReq, &protocol.ScreenReq{ID: id, ReqID: reqID})
+}
+
+// SendInputChecked asks the daemon for a conditional write; the reply
+// arrives on InputCheckedReplies, correlated by msg.ReqID.
+func (c *Client) SendInputChecked(msg *protocol.InputChecked) error {
+	return c.send(protocol.MsgInputChecked, msg)
+}
+
 // SendClientsListReq asks the daemon for its attached-client list.
 // reqID correlates the async reply on ClientsLists.
 func (c *Client) SendClientsListReq(reqID uint64) error {
@@ -1051,6 +1082,18 @@ func (c *Client) decode(t protocol.MsgType, body []byte) (func() error, error) {
 			return nil, err
 		}
 		return func() error { return deliverOr(c, c.events, msg) }, nil
+	case protocol.MsgScreen:
+		msg := &protocol.Screen{}
+		if _, err := msg.UnmarshalMsg(body); err != nil {
+			return nil, err
+		}
+		return func() error { return deliverOr(c, c.screen, msg) }, nil
+	case protocol.MsgInputCheckedReply:
+		msg := &protocol.InputCheckedReply{}
+		if _, err := msg.UnmarshalMsg(body); err != nil {
+			return nil, err
+		}
+		return func() error { return deliverOr(c, c.inputChecked, msg) }, nil
 	case protocol.MsgScrollbackCleared:
 		msg := &protocol.ScrollbackCleared{}
 		if _, err := msg.UnmarshalMsg(body); err != nil {

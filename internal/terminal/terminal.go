@@ -157,6 +157,15 @@ type Terminal struct {
 	lastOutputAt atomic.Int64
 	lastInputAt  atomic.Int64
 
+	// inputSeq counts input writes (see markInput). InputSeq and
+	// ScreenSeq add seqBase, the creation time in microseconds, so a
+	// counter read before a hot upgrade can't match one counted from
+	// zero again after it.
+	inputSeq atomic.Uint64
+	// inputPending counts input writes still in progress.
+	inputPending atomic.Int32
+	seqBase      uint64
+
 	// appCursor tracks DECCKM (DEC private mode 1). When set, arrow keys
 	// emit `ESC O X` instead of `ESC [ X` so pagers (less, git diff via
 	// less, vim insert-mode movement) recognize them. Flipped on the PTY
@@ -324,6 +333,7 @@ func newWithCmd(cfg *config.Config, cols, rows int, cwd string, launch *LaunchCm
 	now := time.Now().UnixNano()
 	t.lastOutputAt.Store(now)
 	t.lastInputAt.Store(now)
+	t.seqBase = uint64(now / 1000)
 
 	// Default cursor state — visible block. vt's callbacks will
 	// update these as the emulator parses DECTCEM / DECSCUSR.
@@ -820,13 +830,25 @@ func copyCell(c *uv.Cell) *uv.Cell {
 // Write sends data to the PTY (keyboard input).
 func (t *Terminal) Write(p []byte) (int, error) {
 	if len(p) > 0 {
-		t.markInput()
+		defer t.beginInput()()
 	}
 	return t.writePTY(p)
 }
 
-// markInput stamps the input activity clock.
-func (t *Terminal) markInput() { t.lastInputAt.Store(time.Now().UnixNano()) }
+// beginInput marks an input write and holds WriteChecked off until the
+// returned func is called.
+func (t *Terminal) beginInput() (done func()) {
+	t.inputPending.Add(1)
+	t.markInput()
+	return func() { t.inputPending.Add(-1) }
+}
+
+// markInput stamps the input activity clock, then counts the write: a
+// reader that sees the new count also sees the new stamp.
+func (t *Terminal) markInput() {
+	t.lastInputAt.Store(time.Now().UnixNano())
+	t.inputSeq.Add(1)
+}
 
 // LastOutput / LastInput report the wall-clock time of the most recent
 // PTY output batch and the most recent input write. Zero time only if
@@ -1957,6 +1979,7 @@ func (t *Terminal) ForegroundProcessName() string {
 // Use this for all clipboard paste paths so editors/shells that opted
 // into bracketed paste cannot interpret pasted newlines as commands.
 func (t *Terminal) Paste(text string) {
+	defer t.beginInput()()
 	_, _ = t.writePTY(t.PasteBytes(text))
 }
 

@@ -49,7 +49,7 @@ func (t *Terminal) writePTY(p []byte) (int, error) {
 // caller can track write progress.
 func (t *Terminal) WriteCancel(cancel <-chan struct{}, p []byte, onChunk func(n int)) (int, error) {
 	if len(p) > 0 {
-		t.markInput()
+		defer t.beginInput()()
 	}
 	slot := t.writeSlot()
 	written := 0

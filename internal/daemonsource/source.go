@@ -937,6 +937,23 @@ func (s *Source) applyChildExit(f *protocol.ChildExit) {
 	s.signalDirty()
 }
 
+// anchorInputAge moves the input clock forward to a shipped age (-1 =
+// unknown), in this client's time.
+func (s *Source) anchorInputAge(ageMs int64) {
+	if ageMs < 0 {
+		return
+	}
+	anchored := time.Now().UnixNano() - ageMs*int64(time.Millisecond)
+	// LiveScreen and the tab-state router both call this: compare and
+	// swap, so the older of two ages never wins.
+	for {
+		last := s.lastInputAt.Load()
+		if anchored <= last || s.lastInputAt.CompareAndSwap(last, anchored) {
+			return
+		}
+	}
+}
+
 func (s *Source) applyTabState(f *protocol.TabState) {
 	// Anchor the shipped activity AGES to our receive clock (skew-free
 	// across remote daemons). Don't move a stamp backward — TabState is
@@ -949,12 +966,7 @@ func (s *Source) applyTabState(f *protocol.TabState) {
 			s.lastOutputAt.Store(anchored)
 		}
 	}
-	if f.LastInputAgeMs >= 0 {
-		anchored := now - f.LastInputAgeMs*int64(time.Millisecond)
-		if anchored > s.lastInputAt.Load() {
-			s.lastInputAt.Store(anchored)
-		}
-	}
+	s.anchorInputAge(f.LastInputAgeMs)
 	s.mu.Lock()
 	s.cwd = f.CWD
 	s.fgName = f.ForegroundProcessName
