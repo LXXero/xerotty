@@ -10986,6 +10986,12 @@ func (z *TabRename) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "Name")
 				return
 			}
+		case "seq":
+			z.Seq, err = dc.ReadUint64()
+			if err != nil {
+				err = msgp.WrapError(err, "Seq")
+				return
+			}
 		default:
 			err = dc.Skip()
 			if err != nil {
@@ -11000,12 +11006,16 @@ func (z *TabRename) DecodeMsg(dc *msgp.Reader) (err error) {
 // EncodeMsg implements msgp.Encodable
 func (z TabRename) EncodeMsg(en *msgp.Writer) (err error) {
 	// check for omitted fields
-	zb0001Len := uint32(2)
-	var zb0001Mask uint8 /* 2 bits */
+	zb0001Len := uint32(3)
+	var zb0001Mask uint8 /* 3 bits */
 	_ = zb0001Mask
 	if z.Name == "" {
 		zb0001Len--
 		zb0001Mask |= 0x2
+	}
+	if z.Seq == 0 {
+		zb0001Len--
+		zb0001Mask |= 0x4
 	}
 	// variable map header, size zb0001Len
 	err = en.Append(0x80 | uint8(zb0001Len))
@@ -11037,6 +11047,18 @@ func (z TabRename) EncodeMsg(en *msgp.Writer) (err error) {
 				return
 			}
 		}
+		if (zb0001Mask & 0x4) == 0 { // if not omitted
+			// write "seq"
+			err = en.Append(0xa3, 0x73, 0x65, 0x71)
+			if err != nil {
+				return
+			}
+			err = en.WriteUint64(z.Seq)
+			if err != nil {
+				err = msgp.WrapError(err, "Seq")
+				return
+			}
+		}
 	}
 	return
 }
@@ -11045,12 +11067,16 @@ func (z TabRename) EncodeMsg(en *msgp.Writer) (err error) {
 func (z TabRename) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
 	// check for omitted fields
-	zb0001Len := uint32(2)
-	var zb0001Mask uint8 /* 2 bits */
+	zb0001Len := uint32(3)
+	var zb0001Mask uint8 /* 3 bits */
 	_ = zb0001Mask
 	if z.Name == "" {
 		zb0001Len--
 		zb0001Mask |= 0x2
+	}
+	if z.Seq == 0 {
+		zb0001Len--
+		zb0001Mask |= 0x4
 	}
 	// variable map header, size zb0001Len
 	o = append(o, 0x80|uint8(zb0001Len))
@@ -11064,6 +11090,11 @@ func (z TabRename) MarshalMsg(b []byte) (o []byte, err error) {
 			// string "name"
 			o = append(o, 0xa4, 0x6e, 0x61, 0x6d, 0x65)
 			o = msgp.AppendString(o, z.Name)
+		}
+		if (zb0001Mask & 0x4) == 0 { // if not omitted
+			// string "seq"
+			o = append(o, 0xa3, 0x73, 0x65, 0x71)
+			o = msgp.AppendUint64(o, z.Seq)
 		}
 	}
 	return
@@ -11099,6 +11130,12 @@ func (z *TabRename) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "Name")
 				return
 			}
+		case "seq":
+			z.Seq, bts, err = msgp.ReadUint64Bytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "Seq")
+				return
+			}
 		default:
 			bts, err = msgp.Skip(bts)
 			if err != nil {
@@ -11113,7 +11150,7 @@ func (z *TabRename) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z TabRename) Msgsize() (s int) {
-	s = 1 + 3 + msgp.Uint32Size + 5 + msgp.StringPrefixSize + len(z.Name)
+	s = 1 + 3 + msgp.Uint32Size + 5 + msgp.StringPrefixSize + len(z.Name) + 4 + msgp.Uint64Size
 	return
 }
 
@@ -11207,6 +11244,12 @@ func (z *TabState) DecodeMsg(dc *msgp.Reader) (err error) {
 				err = msgp.WrapError(err, "MouseSGR")
 				return
 			}
+		case "rename_seq":
+			z.RenameSeq, err = dc.ReadUint64()
+			if err != nil {
+				err = msgp.WrapError(err, "RenameSeq")
+				return
+			}
 		default:
 			err = dc.Skip()
 			if err != nil {
@@ -11221,8 +11264,8 @@ func (z *TabState) DecodeMsg(dc *msgp.Reader) (err error) {
 // EncodeMsg implements msgp.Encodable
 func (z *TabState) EncodeMsg(en *msgp.Writer) (err error) {
 	// check for omitted fields
-	zb0001Len := uint32(12)
-	var zb0001Mask uint16 /* 12 bits */
+	zb0001Len := uint32(13)
+	var zb0001Mask uint16 /* 13 bits */
 	_ = zb0001Mask
 	if z.CWD == "" {
 		zb0001Len--
@@ -11263,6 +11306,10 @@ func (z *TabState) EncodeMsg(en *msgp.Writer) (err error) {
 	if z.MouseSGR == false {
 		zb0001Len--
 		zb0001Mask |= 0x800
+	}
+	if z.RenameSeq == 0 {
+		zb0001Len--
+		zb0001Mask |= 0x1000
 	}
 	// variable map header, size zb0001Len
 	err = en.Append(0x80 | uint8(zb0001Len))
@@ -11412,6 +11459,18 @@ func (z *TabState) EncodeMsg(en *msgp.Writer) (err error) {
 				return
 			}
 		}
+		if (zb0001Mask & 0x1000) == 0 { // if not omitted
+			// write "rename_seq"
+			err = en.Append(0xaa, 0x72, 0x65, 0x6e, 0x61, 0x6d, 0x65, 0x5f, 0x73, 0x65, 0x71)
+			if err != nil {
+				return
+			}
+			err = en.WriteUint64(z.RenameSeq)
+			if err != nil {
+				err = msgp.WrapError(err, "RenameSeq")
+				return
+			}
+		}
 	}
 	return
 }
@@ -11420,8 +11479,8 @@ func (z *TabState) EncodeMsg(en *msgp.Writer) (err error) {
 func (z *TabState) MarshalMsg(b []byte) (o []byte, err error) {
 	o = msgp.Require(b, z.Msgsize())
 	// check for omitted fields
-	zb0001Len := uint32(12)
-	var zb0001Mask uint16 /* 12 bits */
+	zb0001Len := uint32(13)
+	var zb0001Mask uint16 /* 13 bits */
 	_ = zb0001Mask
 	if z.CWD == "" {
 		zb0001Len--
@@ -11462,6 +11521,10 @@ func (z *TabState) MarshalMsg(b []byte) (o []byte, err error) {
 	if z.MouseSGR == false {
 		zb0001Len--
 		zb0001Mask |= 0x800
+	}
+	if z.RenameSeq == 0 {
+		zb0001Len--
+		zb0001Mask |= 0x1000
 	}
 	// variable map header, size zb0001Len
 	o = append(o, 0x80|uint8(zb0001Len))
@@ -11523,6 +11586,11 @@ func (z *TabState) MarshalMsg(b []byte) (o []byte, err error) {
 			// string "mouse_sgr"
 			o = append(o, 0xa9, 0x6d, 0x6f, 0x75, 0x73, 0x65, 0x5f, 0x73, 0x67, 0x72)
 			o = msgp.AppendBool(o, z.MouseSGR)
+		}
+		if (zb0001Mask & 0x1000) == 0 { // if not omitted
+			// string "rename_seq"
+			o = append(o, 0xaa, 0x72, 0x65, 0x6e, 0x61, 0x6d, 0x65, 0x5f, 0x73, 0x65, 0x71)
+			o = msgp.AppendUint64(o, z.RenameSeq)
 		}
 	}
 	return
@@ -11618,6 +11686,12 @@ func (z *TabState) UnmarshalMsg(bts []byte) (o []byte, err error) {
 				err = msgp.WrapError(err, "MouseSGR")
 				return
 			}
+		case "rename_seq":
+			z.RenameSeq, bts, err = msgp.ReadUint64Bytes(bts)
+			if err != nil {
+				err = msgp.WrapError(err, "RenameSeq")
+				return
+			}
 		default:
 			bts, err = msgp.Skip(bts)
 			if err != nil {
@@ -11632,7 +11706,7 @@ func (z *TabState) UnmarshalMsg(bts []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *TabState) Msgsize() (s int) {
-	s = 1 + 3 + msgp.Uint32Size + 4 + msgp.StringPrefixSize + len(z.CWD) + 8 + msgp.StringPrefixSize + len(z.ForegroundProcessName) + 11 + msgp.BoolSize + 11 + msgp.BoolSize + 6 + msgp.StringPrefixSize + len(z.Title) + 5 + msgp.StringPrefixSize + len(z.Name) + 16 + msgp.Int64Size + 15 + msgp.Int64Size + 16 + msgp.BoolSize + 15 + msgp.Uint16Size + 10 + msgp.BoolSize
+	s = 1 + 3 + msgp.Uint32Size + 4 + msgp.StringPrefixSize + len(z.CWD) + 8 + msgp.StringPrefixSize + len(z.ForegroundProcessName) + 11 + msgp.BoolSize + 11 + msgp.BoolSize + 6 + msgp.StringPrefixSize + len(z.Title) + 5 + msgp.StringPrefixSize + len(z.Name) + 16 + msgp.Int64Size + 15 + msgp.Int64Size + 16 + msgp.BoolSize + 15 + msgp.Uint16Size + 10 + msgp.BoolSize + 11 + msgp.Uint64Size
 	return
 }
 

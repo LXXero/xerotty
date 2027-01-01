@@ -120,6 +120,16 @@ type Source struct {
 	// name is the assigned label mirrored from TabState.Name (daemon-
 	// authoritative; see Name/Rename).
 	name string
+	// renameSeq is the last rename sent from here, and renameConn the
+	// connection it went to, nil when that daemon can't answer it. A
+	// TabState from that connection with a lower RenameSeq was built
+	// before the rename, so its name is old. Under mu.
+	renameSeq  uint64
+	renameConn *clientproto.Client
+	// renameMu keeps the order renames are numbered in and the order
+	// they are sent in the same. Taken before mu. The router must never
+	// take it: a send can wait on the router.
+	renameMu sync.Mutex
 
 	// onBell is the GUI's bell callback. Fires from applyBell on
 	// every MsgBell frame.
@@ -225,17 +235,30 @@ func (s *Source) DropsStaleTitle() bool {
 }
 
 // Rename asks the daemon to set this tab's assigned name. The local
-// mirror updates optimistically for instant UI feedback; the daemon's
-// TabState broadcast confirms (or, on a name collision, reverts) it
-// on the next state push.
+// mirror updates optimistically for instant UI feedback, and keeps the
+// new name until a TabState built after the daemon handled the rename
+// arrives. That one has the daemon's name, which on a name collision is
+// the old one. An older daemon can't tell (no CapRenameSeq): there any
+// TabState sets the name, and a refusal may not be followed by one.
 func (s *Source) Rename(name string) {
 	if s.closed.Load() || s.reconnecting.Load() {
 		return
 	}
+	s.renameMu.Lock()
+	defer s.renameMu.Unlock()
 	s.mu.Lock()
+	// Read under mu: if a reconnect replaces cli from here on, the new
+	// connection's first TabState comes after this name and corrects it.
+	cli := s.hub.client()
 	s.name = name
+	s.renameConn = nil
+	var seq uint64
+	if cli.RenameSeq() {
+		seq = s.hub.renameSeq.Add(1)
+		s.renameSeq, s.renameConn = seq, cli
+	}
 	s.mu.Unlock()
-	_ = s.hub.client().SendTabRename(s.tabID, name)
+	_ = cli.SendTabRename(s.tabID, name, seq)
 }
 
 // TabID returns the daemon-side tab ID this Source is bound to.
@@ -977,7 +1000,11 @@ func (s *Source) applyTabState(f *protocol.TabState) {
 	s.mu.Lock()
 	s.cwd = f.CWD
 	s.fgName = f.ForegroundProcessName
-	s.name = f.Name
+	// The router applies frames of the hub's current connection only, so
+	// a rename sent on an earlier one no longer holds the name.
+	if s.renameConn == nil || s.renameConn != s.hub.client() || f.RenameSeq >= s.renameSeq {
+		s.name = f.Name
+	}
 	cb := s.onTitle
 	lastTitle := s.lastTitle
 	s.mu.Unlock()

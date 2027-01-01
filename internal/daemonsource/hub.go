@@ -42,6 +42,11 @@ const tabCreateTimeout = 10 * time.Second
 // per-tab Source instances. A GUI process needs ONE Hub for each
 // daemon it talks to (typically just one: the local daemon).
 type Hub struct {
+	// renameSeq numbers the renames sent from here. For all tabs in
+	// one, so that a tab adopted again after a detach goes on above the
+	// number the daemon has for it.
+	renameSeq atomic.Uint64
+
 	// conn is the live daemon connection. It's an atomic pointer, not a
 	// plain field, because the reconnect loop SWAPS it for a fresh
 	// client after a drop (layer 4b) while Source.Write / router / RPC

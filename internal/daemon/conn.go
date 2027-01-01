@@ -493,6 +493,10 @@ type clientConn struct {
 	subsMu     sync.Mutex
 	subs       map[uint32]*tabSub
 	subSession *Session
+	// renameSeqs is, per tab, the Seq of this client's last handled
+	// TabRename. Not on the sub: a rename can come before it exists.
+	// Guarded by subsMu.
+	renameSeqs map[uint32]uint64
 
 	// imgAccum reassembles chunked image pastes, keyed by tab ID.
 	// Chunks arrive in order on this (single) connection; on the
@@ -546,6 +550,8 @@ type tabSub struct {
 	// lastName mirrors sub.lastTitle for the assigned label — part of
 	// the TabState metaSame dedupe.
 	lastName string
+	// lastRenameSeq is the TabState.RenameSeq last sent.
+	lastRenameSeq uint64
 
 	// clearPending is set by broadcastScrollbackCleared (off the
 	// publish goroutine) and consumed by sendNewScrollback ON the
@@ -658,7 +664,7 @@ func (c *clientConn) handshake() error {
 		ServerVersion: protocol.ProtocolVersion,
 		ServerID:      fmt.Sprintf("%s:%d", host, os.Getpid()),
 		Hostname:      host,
-		Caps:          []string{protocol.CapCheckedInput, protocol.CapCheckedTarget},
+		Caps:          []string{protocol.CapCheckedInput, protocol.CapCheckedTarget, protocol.CapRenameSeq},
 	})
 }
 
@@ -947,6 +953,7 @@ func (c *clientConn) dispatch(t protocol.MsgType, body []byte) error {
 		if c.daemon.RenameTab(c.session, msg.ID, msg.Name) {
 			logf("tab %d renamed to %q by %q", msg.ID, msg.Name, c.clientID)
 		}
+		c.renameHandled(msg.ID, msg.Seq)
 		return nil
 	default:
 		return fmt.Errorf("unknown message type %v", t)
@@ -1706,6 +1713,7 @@ func (c *clientConn) unsubscribe(id uint32) {
 		close(sub.cancel)
 		delete(c.subs, id)
 	}
+	delete(c.renameSeqs, id)
 	c.subsMu.Unlock()
 	// This client no longer constrains the tab's size — the remaining
 	// clients' minimum may now be larger, so grow the PTY back if so.
@@ -1831,7 +1839,8 @@ func (c *clientConn) publishLoop(t *Tab, sub *tabSub) {
 				t.Term.AppCursorMode() != sub.lastAppCursor ||
 				t.Term.BracketedPasteMode() != sub.lastBracketed ||
 				t.Term.MouseMode() != sub.lastMouse ||
-				t.Title() != sub.lastTitle || t.Name() != sub.lastName {
+				t.Title() != sub.lastTitle || t.Name() != sub.lastName ||
+				c.renameSeq(t.ID) != sub.lastRenameSeq {
 				c.sendTabState(t, sub)
 			}
 		case <-stateTick.C:
@@ -1859,12 +1868,41 @@ func (c *clientConn) publishLoop(t *Tab, sub *tabSub) {
 	}
 }
 
+// renameHandled records that this client's rename seq of a tab has been
+// applied or refused, and has the tab's state sent again to say so. A
+// refusal changes nothing else, so an idle tab would send none.
+func (c *clientConn) renameHandled(id uint32, seq uint64) {
+	if seq == 0 {
+		return
+	}
+	c.subsMu.Lock()
+	defer c.subsMu.Unlock()
+	if c.renameSeqs == nil {
+		c.renameSeqs = make(map[uint32]uint64)
+	}
+	c.renameSeqs[id] = seq
+	if sub := c.subs[id]; sub != nil {
+		select {
+		case sub.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (c *clientConn) renameSeq(id uint32) uint64 {
+	c.subsMu.Lock()
+	defer c.subsMu.Unlock()
+	return c.renameSeqs[id]
+}
+
 // sendTabState pushes the current per-tab metadata (cwd, fg proc,
 // app cursor) IF anything changed since last push. Comparing
 // against the per-sub cache avoids spamming the wire when nothing
 // moved.
 func (c *clientConn) sendTabState(t *Tab, sub *tabSub) {
 	cwd := t.Term.GetCWD()
+	// Before the name: a name read after this includes that rename.
+	renameSeq := c.renameSeq(t.ID)
 	name, title, fg := t.LabelParts()
 	appCursor := t.Term.AppCursorMode()
 	altScreen := t.Term.IsAltScreen()
@@ -1877,7 +1915,8 @@ func (c *clientConn) sendTabState(t *Tab, sub *tabSub) {
 	metaSame := sub.stateInit && cwd == sub.lastCWD && fg == sub.lastFg &&
 		appCursor == sub.lastAppCursor && altScreen == sub.lastAltScreen &&
 		bracketed == sub.lastBracketed && mouse == sub.lastMouse &&
-		title == sub.lastTitle && name == sub.lastName
+		title == sub.lastTitle && name == sub.lastName &&
+		renameSeq == sub.lastRenameSeq
 	// Refresh purely-activity changes at most ~1/sec; a truly idle tab
 	// (no advance) sends nothing — the client ticks the age locally.
 	activityAdvanced := lastOut.After(sub.sentLastOut) || lastIn.After(sub.sentLastIn)
@@ -1892,6 +1931,7 @@ func (c *clientConn) sendTabState(t *Tab, sub *tabSub) {
 	sub.lastMouse = mouse
 	sub.lastTitle = title
 	sub.lastName = name
+	sub.lastRenameSeq = renameSeq
 	sub.activitySentAt = now
 	sub.sentLastOut = lastOut
 	sub.sentLastIn = lastIn
@@ -1909,6 +1949,7 @@ func (c *clientConn) sendTabState(t *Tab, sub *tabSub) {
 		Name:                  name,
 		LastOutputAgeMs:       tabAgeMs(now, lastOut),
 		LastInputAgeMs:        tabAgeMs(now, lastIn),
+		RenameSeq:             renameSeq,
 	})
 }
 
