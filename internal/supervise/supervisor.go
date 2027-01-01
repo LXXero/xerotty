@@ -143,6 +143,7 @@ func (s *Supervisor) Run() error {
 			s.logf("write pidfile: %v (serve --upgrade will take this for a supervisor that cannot upgrade)", err)
 		}
 		defer removePIDFile(s.cfg.SocketPath)
+		defer keepPIDFile(s.cfg.SocketPath, pidFileRefresh, s.logf)()
 	}
 	signal.Notify(sigs, notify...)
 	defer signal.Stop(sigs)

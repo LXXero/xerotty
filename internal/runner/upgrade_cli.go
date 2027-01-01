@@ -371,7 +371,7 @@ func (u *upgrader) oldSupervisor(child int) int {
 		fmt.Fprintf(os.Stderr, upgradeMsg+"FAILED: %v — nothing was signalled, daemon child %d untouched\n", err, child)
 		return 1
 	}
-	fmt.Fprintf(os.Stderr, upgradeMsg+"supervisor %d predates in-place upgrades (it ignores SIGUSR2).\n", u.pid)
+	fmt.Fprintf(os.Stderr, upgradeMsg+"supervisor %d predates in-place upgrades (it ignores SIGUSR2), or its pidfile %s was deleted (then its child ignores SIGUSR2 too and gets killed and crash-resumed).\n", u.pid, supervise.PIDFilePath(u.sock))
 	fmt.Fprintf(os.Stderr, upgradeMsg+"sending SIGUSR2 to its daemon child %d: it hands off its sessions and execs %s in place.\n", child, u.target)
 	next, err := u.childExec(child)
 	switch {

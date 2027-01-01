@@ -3,6 +3,8 @@ package supervise
 import (
 	"encoding/json"
 	"os"
+	"sync"
+	"time"
 )
 
 // PIDFile is what a supervisor that handles SIGUSR2 upgrades writes
@@ -37,6 +39,44 @@ func writePIDFile(socketPath string) error {
 		return err
 	}
 	return os.Rename(tmp, PIDFilePath(socketPath))
+}
+
+// pidFileRefresh is how often a running supervisor rewrites its
+// pidfile. macOS's daily tmp_cleaner deletes regular files in /tmp
+// (where the socket lives there) that nothing has touched for 3 days,
+// but leaves sockets alone: a supervisor up longer than that lost its
+// pidfile, and every `serve --upgrade` after took it for one that
+// cannot upgrade and fell back to SIGKILLing its child. Rewriting it
+// also brings back one deleted by anything else.
+const pidFileRefresh = time.Hour
+
+// keepPIDFile rewrites the pidfile every interval until the returned
+// stop func is called; stop returns only once no rewrite is running,
+// so a removePIDFile after it cannot be undone by a late write.
+func keepPIDFile(socketPath string, interval time.Duration, logf func(string, ...any)) (stop func()) {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if err := writePIDFile(socketPath); err != nil {
+					logf("rewrite pidfile: %v", err)
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() { close(done) })
+		wg.Wait()
+	}
 }
 
 // removePIDFile removes the pidfile only if it is still ours.
