@@ -232,6 +232,8 @@ type Client struct {
 
 	// checkedInput: the daemon's HelloAck listed CapCheckedInput.
 	checkedInput atomic.Bool
+	// checkedTarget: it also listed CapCheckedTarget.
+	checkedTarget atomic.Bool
 
 	// Closed once Run returns. Hand-rolled because we want
 	// "read loop exited cleanly or because of an error" to be
@@ -513,6 +515,7 @@ func (c *Client) HelloVersion(clientID string, version uint16) (*protocol.HelloA
 	}
 	c.version.Store(uint32(version))
 	c.checkedInput.Store(slices.Contains(ack.Caps, protocol.CapCheckedInput))
+	c.checkedTarget.Store(slices.Contains(ack.Caps, protocol.CapCheckedTarget))
 	return &ack, nil
 }
 
@@ -834,6 +837,10 @@ func (c *Client) SendEventsWaitReq(req *protocol.EventsWaitReq) error {
 // CheckedInput reports whether this daemon answers SendScreenReq and
 // SendInputChecked. An older one drops the connection on them.
 func (c *Client) CheckedInput() bool { return c.checkedInput.Load() }
+
+// CheckedTarget reports whether this daemon compares InputChecked's
+// Label and Foreground. An older one ignores them and writes anyway.
+func (c *Client) CheckedTarget() bool { return c.checkedTarget.Load() }
 
 // Screens returns the channel of ScreenReq replies.
 func (c *Client) Screens() <-chan *protocol.Screen { return c.screen }

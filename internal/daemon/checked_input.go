@@ -6,6 +6,7 @@ import (
 
 	"github.com/LXXero/xerotty/internal/cellconv"
 	"github.com/LXXero/xerotty/internal/protocol"
+	"github.com/LXXero/xerotty/internal/tabs"
 	"github.com/LXXero/xerotty/internal/terminal"
 )
 
@@ -62,6 +63,35 @@ func (c *clientConn) handleInputChecked(msg *protocol.InputChecked) {
 	}
 }
 
+// holdTarget returns the comparison of msg's label and foreground
+// conditions, or nil when it has neither. When they hold, labelMu stays
+// held until the write is under way, so no rename or title change can
+// complete in between. A foreground that can't be read matches nothing.
+//
+// The foreground process is the kernel's: no lock here stops the
+// program from starting or exiting. It is read last, so what remains
+// open is the moment between that read and the write.
+func (t *Tab) holdTarget(msg *protocol.InputChecked) terminal.Target {
+	if msg.Label == nil && msg.Foreground == nil {
+		return nil
+	}
+	return func() (func(), bool) {
+		t.labelMu.RLock()
+		title := t.title
+		fg := t.Term.ForegroundProcessName()
+		// The app may have exited since LabelParts last looked.
+		if tabs.StaleTitle(t.foregroundSeen, fg) {
+			title = ""
+		}
+		if (msg.Label != nil && *msg.Label != tabs.Label("", t.name, title, fg)) ||
+			(msg.Foreground != nil && (fg == "" || *msg.Foreground != fg)) {
+			t.labelMu.RUnlock()
+			return nil, false
+		}
+		return t.labelMu.RUnlock, true
+	}
+}
+
 // writeChecked runs a queued conditional write on the input worker and
 // answers it. A cancelled write has no client left to answer.
 func (c *clientConn) writeChecked(frame inputFrame, data []byte) error {
@@ -72,7 +102,7 @@ func (c *clientConn) writeChecked(frame inputFrame, data []byte) error {
 		err     error
 	)
 	if time.Since(frame.received) <= checkedQueueMax {
-		written, seq, err = frame.tab.Term.WriteChecked(c.inputStop, msg.InputSeq, msg.ScreenSeq, data)
+		written, seq, err = frame.tab.Term.WriteCheckedTarget(c.inputStop, msg.InputSeq, msg.ScreenSeq, frame.tab.holdTarget(msg), data)
 	}
 	if errors.Is(err, terminal.ErrWriteCancelled) {
 		return err

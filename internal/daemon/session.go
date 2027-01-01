@@ -9,6 +9,7 @@ import (
 	"github.com/LXXero/xerotty/internal/config"
 	"github.com/LXXero/xerotty/internal/protocol"
 	"github.com/LXXero/xerotty/internal/tabevents"
+	"github.com/LXXero/xerotty/internal/tabs"
 	"github.com/LXXero/xerotty/internal/terminal"
 )
 
@@ -76,32 +77,57 @@ type Session struct {
 // Title returns the OSC-set title for this tab. Safe to call
 // concurrently with the OnTitle callback that sets it.
 func (t *Tab) Title() string {
-	t.titleMu.RLock()
-	defer t.titleMu.RUnlock()
+	t.labelMu.RLock()
+	defer t.labelMu.RUnlock()
 	return t.title
 }
 
 // Name returns the tab's assigned label ("" = unnamed). Safe for
 // concurrent use with RenameTab.
 func (t *Tab) Name() string {
-	t.nameMu.RLock()
-	defer t.nameMu.RUnlock()
+	t.labelMu.RLock()
+	defer t.labelMu.RUnlock()
 	return t.name
 }
 
 func (t *Tab) setName(n string) {
-	t.nameMu.Lock()
+	t.labelMu.Lock()
 	t.name = n
-	t.nameMu.Unlock()
+	t.labelMu.Unlock()
 }
 
 // SetTitle updates the tab title. Called by the OnTitle callback
 // installed in NewTab. Exposed for tests; production code uses
 // the callback.
 func (t *Tab) SetTitle(s string) {
-	t.titleMu.Lock()
+	t.labelMu.Lock()
 	t.title = s
-	t.titleMu.Unlock()
+	t.labelMu.Unlock()
+}
+
+// LabelParts reads what tabs.Label is built from as one state: the
+// assigned name, the program title and the foreground process. Reading
+// it is also what notices that an app has exited to a shell and drops
+// the title it left (tabs.StaleTitle).
+func (t *Tab) LabelParts() (name, title, foreground string) {
+	t.labelMu.Lock()
+	foreground = t.Term.ForegroundProcessName()
+	old := t.title
+	if tabs.StaleTitle(t.foregroundSeen, foreground) {
+		t.title = ""
+	}
+	// "" is a failed lookup (an app that has just died, before the
+	// shell takes the terminal back): the app is still what ran last.
+	if foreground != "" {
+		t.foregroundSeen = foreground
+	}
+	name, title = t.name, t.title
+	changed := t.onTitleChange
+	t.labelMu.Unlock()
+	if title != old && changed != nil {
+		changed(old, title)
+	}
+	return name, title, foreground
 }
 
 // ProposedAction is one queued write from an agent operating in
@@ -309,13 +335,24 @@ type Tab struct {
 	// Since v10 it is MUTABLE (renames), so it gets the same lock
 	// treatment as title; the tabsByName index stays consistent
 	// under Session.mu (see RenameTab). Access via Name()/setName.
-	nameMu sync.RWMutex
-	name   string
+	name string
 	// title is set from the OnTitle callback (PTY reader goroutine)
-	// and read from publishLoop (separate goroutine). Guard with
-	// titleMu — straight string field had a -race-flagged race.
-	titleMu sync.RWMutex
-	title   string
+	// and read from publishLoop (separate goroutine).
+	title string
+	// foregroundSeen is the last foreground process LabelParts read.
+	foregroundSeen string
+	// onTitleChange is told when LabelParts drops a title. Called
+	// without labelMu.
+	onTitleChange func(old, new string)
+	// labelMu guards the four fields above. One lock, because a
+	// conditional write holds it (shared) from comparing the label
+	// until its bytes are being written, and neither a rename nor a
+	// title may get in between.
+	//
+	// Order: Session.mu or the terminal's publishMu, then labelMu, then
+	// the terminal's mu. A title arrives with publishMu held, so never
+	// take publishMu, or Session.mu, while holding labelMu.
+	labelMu sync.RWMutex
 
 	Term *terminal.Terminal
 
@@ -557,15 +594,21 @@ func (s *Session) NewTab(windowID uint32, cols, rows int, cwd, name string, laun
 // must not drift from the live-create wiring.
 func (s *Session) wireTabCallbacks(t *Tab) {
 	term := t.Term
-	term.SetOnTitle(func(title string) {
-		old := t.Title()
-		t.SetTitle(title)
+	titleChanged := func(old, title string) {
 		if e, ok := tabevents.TitleChange(t.ID, t.Name(), old, title); ok {
 			s.record(e)
 		}
 		if s.daemon != nil {
 			s.daemon.pushState() // titles ride the resume handoff
 		}
+	}
+	t.labelMu.Lock()
+	t.onTitleChange = titleChanged
+	t.labelMu.Unlock()
+	term.SetOnTitle(func(title string) {
+		old := t.Title()
+		t.SetTitle(title)
+		titleChanged(old, title)
 	})
 	// Bell fan-out — when the PTY child emits BEL, broadcast
 	// MsgBell to every client attached to this tab. Without this

@@ -176,6 +176,14 @@ const (
 // and MsgInputChecked.
 const CapCheckedInput = "checked-input"
 
+// CapCheckedTarget in HelloAck.Caps: the daemon compares
+// InputChecked.Label and Foreground. A daemon without it skips those
+// fields as unknown and would write on the counters alone, so a client
+// must not send them there. It also means the daemon itself drops a
+// title left behind by an app that exited to a shell (tabs.StaleTitle),
+// so clients show the title it reports as it is.
+const CapCheckedTarget = "checked-target"
+
 // Hello is the first frame a client sends after connecting. The
 // server validates the version and replies with HelloAck.
 type Hello struct {
@@ -195,7 +203,8 @@ type HelloAck struct {
 	ServerVersion uint16 `msg:"server_version"`
 	ServerID      string `msg:"server_id"`          // unique per daemon instance: hostname:pid
 	Hostname      string `msg:"hostname,omitempty"` // just the hostname, for UI display
-	// Caps lists optional features this daemon has (CapCheckedInput).
+	// Caps lists optional features this daemon has (CapCheckedInput,
+	// CapCheckedTarget).
 	Caps []string `msg:"caps,omitempty"`
 }
 
@@ -931,6 +940,11 @@ type Screen struct {
 // still has both counters from a Screen. It is queued behind the
 // input this connection sent earlier. Paste wraps Bytes like
 // InputPaste.
+//
+// Label and Foreground, when set, must also match at the moment of the
+// write: Label is tabs.Label without a host prefix, Foreground the
+// foreground process name. Only for a daemon that lists
+// CapCheckedTarget.
 type InputChecked struct {
 	ID        uint32 `msg:"id"`
 	ReqID     uint64 `msg:"req_id"`
@@ -938,10 +952,13 @@ type InputChecked struct {
 	Paste     bool   `msg:"paste,omitempty"`
 	InputSeq  uint64 `msg:"input_seq"`
 	ScreenSeq uint64 `msg:"screen_seq"`
+
+	Label      *string `msg:"label,omitempty"`
+	Foreground *string `msg:"foreground,omitempty"`
 }
 
 // InputCheckedReply answers InputChecked. Written=false without an
-// Error means a counter had moved and nothing was written. InputSeq is
+// Error means a condition did not hold and nothing was written. InputSeq is
 // the counter after the write.
 type InputCheckedReply struct {
 	ReqID    uint64 `msg:"req_id"`

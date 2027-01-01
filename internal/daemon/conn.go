@@ -658,7 +658,7 @@ func (c *clientConn) handshake() error {
 		ServerVersion: protocol.ProtocolVersion,
 		ServerID:      fmt.Sprintf("%s:%d", host, os.Getpid()),
 		Hostname:      host,
-		Caps:          []string{protocol.CapCheckedInput},
+		Caps:          []string{protocol.CapCheckedInput, protocol.CapCheckedTarget},
 	})
 }
 
@@ -1865,13 +1865,11 @@ func (c *clientConn) publishLoop(t *Tab, sub *tabSub) {
 // moved.
 func (c *clientConn) sendTabState(t *Tab, sub *tabSub) {
 	cwd := t.Term.GetCWD()
-	fg := t.Term.ForegroundProcessName()
+	name, title, fg := t.LabelParts()
 	appCursor := t.Term.AppCursorMode()
 	altScreen := t.Term.IsAltScreen()
 	bracketed := t.Term.BracketedPasteMode()
 	mouse := t.Term.MouseMode()
-	title := t.Title()
-	name := t.Name()
 	now := time.Now()
 	lastOut := t.Term.LastOutput()
 	lastIn := t.Term.LastInput()

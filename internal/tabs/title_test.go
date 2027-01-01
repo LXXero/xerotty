@@ -2,8 +2,10 @@ package tabs
 
 import (
 	"testing"
+	"time"
 
 	"github.com/LXXero/xerotty/internal/config"
+	"github.com/LXXero/xerotty/internal/terminal"
 )
 
 func TestIsShellProcess(t *testing.T) {
@@ -127,6 +129,55 @@ func TestGlyphState(t *testing.T) {
 	for _, c := range cases {
 		if got := GlyphState(StatusGlyphs(c.title)); got != c.want {
 			t.Errorf("GlyphState(StatusGlyphs(%q)) = %q, want %q", c.title, got, c.want)
+		}
+	}
+}
+
+func TestTrimHost(t *testing.T) {
+	cases := []struct {
+		host, label, want string
+		ok                bool
+	}{
+		{"", "vim: notes", "vim: notes", true},
+		{"kh", "kh: vim", "vim", true},
+		{"kh", "kh: kh: vim", "kh: vim", true},
+		{"kh", "vim", "", false},
+		{"kh", "xlin: vim", "", false},
+		{"kh", "kh:vim", "", false},
+	}
+	for _, c := range cases {
+		got, ok := TrimHost(c.host, c.label)
+		if ok != c.ok || (ok && got != c.want) {
+			t.Errorf("TrimHost(%q, %q) = %q, %v; want %q, %v", c.host, c.label, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// fgSource is a terminal whose foreground process the test sets.
+type fgSource struct {
+	terminal.Source
+	fg    string
+	drops bool
+}
+
+func (s *fgSource) ForegroundProcessName() string { return s.fg }
+func (s *fgSource) DropsStaleTitle() bool         { return s.drops }
+
+// The tab applies the stale-title rule unless its daemon already does.
+func TestStaleTitleHasOneOwner(t *testing.T) {
+	for _, daemonDrops := range []bool{false, true} {
+		src := &fgSource{fg: "vim", drops: daemonDrops}
+		tab := &Tab{Terminal: src}
+		tab.SetTitle("Thanks for flying Vim!")
+		_ = tab.DisplayTitle()
+		src.fg = "zsh"
+		tab.foregroundAt = time.Time{}
+		want := "zsh"
+		if daemonDrops {
+			want = "Thanks for flying Vim!"
+		}
+		if got := tab.DisplayTitle(); got != want {
+			t.Errorf("daemon drops %v: DisplayTitle = %q, want %q", daemonDrops, got, want)
 		}
 	}
 }

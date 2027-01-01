@@ -217,6 +217,13 @@ func (s *Source) Name() string {
 	return s.name
 }
 
+// DropsStaleTitle reports whether the connected daemon itself drops a
+// title left by an app that exited to a shell (tabs.StaleTitle).
+func (s *Source) DropsStaleTitle() bool {
+	cli := s.hub.client()
+	return cli != nil && cli.CheckedTarget()
+}
+
 // Rename asks the daemon to set this tab's assigned name. The local
 // mirror updates optimistically for instant UI feedback; the daemon's
 // TabState broadcast confirms (or, on a name collision, reverts) it
@@ -985,8 +992,9 @@ func (s *Source) applyTabState(f *protocol.TabState) {
 	// Title changes fire SetOnTitle callbacks the same way the
 	// MsgTitle path does for in-process tabs (tabs.NewTab installs
 	// a callback that updates tab.Title). Only fire on actual
-	// change to avoid spamming the callback every state tick.
-	if f.Title != "" && f.Title != lastTitle && cb != nil {
+	// change to avoid spamming the callback every state tick. "" counts:
+	// it is how the daemon drops a stale title.
+	if f.Title != lastTitle && cb != nil {
 		cb(f.Title)
 	}
 	if f.Title != lastTitle {
