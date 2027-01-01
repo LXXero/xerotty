@@ -232,6 +232,8 @@ type Client struct {
 
 	// checkedInput: the daemon's HelloAck listed CapCheckedInput.
 	checkedInput atomic.Bool
+	// renameSeq: it listed CapRenameSeq.
+	renameSeq atomic.Bool
 
 	// Closed once Run returns. Hand-rolled because we want
 	// "read loop exited cleanly or because of an error" to be
@@ -513,6 +515,7 @@ func (c *Client) HelloVersion(clientID string, version uint16) (*protocol.HelloA
 	}
 	c.version.Store(uint32(version))
 	c.checkedInput.Store(slices.Contains(ack.Caps, protocol.CapCheckedInput))
+	c.renameSeq.Store(slices.Contains(ack.Caps, protocol.CapRenameSeq))
 	return &ack, nil
 }
 
@@ -615,10 +618,14 @@ func (c *Client) SendTabFocus(id uint32) error {
 // SendTabRename sets a tab's assigned name (label) daemon-side.
 // Empty name clears it. The daemon broadcasts the result to every
 // attached client via TabState, so renames sync across GUIs and
-// survive serve --upgrade.
-func (c *Client) SendTabRename(id uint32, name string) error {
-	return c.send(protocol.MsgTabRename, &protocol.TabRename{ID: id, Name: name})
+// survive serve --upgrade. A seq above 0 is answered in
+// TabState.RenameSeq by a daemon with RenameSeq.
+func (c *Client) SendTabRename(id uint32, name string, seq uint64) error {
+	return c.send(protocol.MsgTabRename, &protocol.TabRename{ID: id, Name: name, Seq: seq})
 }
+
+// RenameSeq reports whether this daemon answers a rename's seq.
+func (c *Client) RenameSeq() bool { return c.renameSeq.Load() }
 
 // SendResize asks the daemon to resize a tab's grid.
 func (c *Client) SendResize(id uint32, cols, rows uint16) error {
@@ -1039,6 +1046,12 @@ func (c *Client) decode(t protocol.MsgType, body []byte) (func() error, error) {
 		// Non-blocking — if no one's draining we drop. State pushes
 		// are idempotent (always the current value, not deltas) so
 		// losing one is fine; the next one re-syncs.
+		//
+		// Except when it answers a rename: an idle tab sends no next
+		// one, and the client is waiting for it.
+		if msg.RenameSeq != 0 {
+			return func() error { return deliverOr(c, c.tabState, msg) }, nil
+		}
 		return func() error {
 			select {
 			case c.tabState <- msg:

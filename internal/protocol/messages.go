@@ -176,6 +176,10 @@ const (
 // and MsgInputChecked.
 const CapCheckedInput = "checked-input"
 
+// CapRenameSeq in HelloAck.Caps: the daemon answers a TabRename that
+// has a Seq with TabState.RenameSeq, also when it refuses the name.
+const CapRenameSeq = "rename-seq"
+
 // Hello is the first frame a client sends after connecting. The
 // server validates the version and replies with HelloAck.
 type Hello struct {
@@ -195,7 +199,8 @@ type HelloAck struct {
 	ServerVersion uint16 `msg:"server_version"`
 	ServerID      string `msg:"server_id"`          // unique per daemon instance: hostname:pid
 	Hostname      string `msg:"hostname,omitempty"` // just the hostname, for UI display
-	// Caps lists optional features this daemon has (CapCheckedInput).
+	// Caps lists optional features this daemon has (CapCheckedInput,
+	// CapRenameSeq).
 	Caps []string `msg:"caps,omitempty"`
 }
 
@@ -325,9 +330,14 @@ type TabFocus struct {
 // title). Empty Name clears it. The daemon rejects (ignores) a
 // rename that would collide with another live tab's name — names
 // double as idempotency keys for MCP create_tab.
+//
+// Seq numbers a client's renames of one tab, rising, from 1 or more.
+// 0 = the client doesn't ask for TabState.RenameSeq. Additive: an older daemon
+// skips it.
 type TabRename struct {
 	ID   uint32 `msg:"id"`
 	Name string `msg:"name,omitempty"`
+	Seq  uint64 `msg:"seq,omitempty"`
 }
 
 // TabCreate (revised) — now optionally attaches the new tab to a
@@ -674,6 +684,11 @@ type TabState struct {
 	// app. Zero when the daemon predates the fields.
 	MouseTracking uint16 `msg:"mouse_tracking,omitempty"`
 	MouseSGR      bool   `msg:"mouse_sgr,omitempty"`
+	// RenameSeq is the Seq of the last TabRename from THIS connection
+	// that the daemon had handled, applied or refused, when it read
+	// Name. A lower one than the client's last rename means Name is
+	// older than that rename. Additive: 0 when the client sent none.
+	RenameSeq uint64 `msg:"rename_seq,omitempty"`
 }
 
 // ClearScrollback asks the daemon to drop the tab's scrollback ring.
